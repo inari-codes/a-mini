@@ -1,0 +1,8 @@
+Metadata-Version: 2.4
+Name: a-mini
+Version: 0.1.0
+Summary: A simple, general-purpose programming language.
+Requires-Python: >=3.14
+Provides-Extra: dev
+Requires-Dist: pytest; extra == "dev"
+Requires-Dist: ruff; extra == "dev"
