@@ -176,3 +176,23 @@ def test_not_has_higher_precedence_than_and():
     assert expression.operator == BinaryOperator.AND
     assert isinstance(expression.left, UnaryExpression)
     assert expression.left.operator == UnaryOperator.NOT
+
+def test_keywords_are_case_insensitive():
+    expression = parse_expression("TRUE AND FALSE")
+
+    assert expression.operator == BinaryOperator.AND
+    assert expression.left.value is True
+    assert expression.right.value is False
+
+
+def test_comparison_keywords_are_case_insensitive():
+    expression = parse_expression("score IS GREATER THAN 10")
+
+    assert expression.operator == BinaryOperator.GREATER
+
+
+def test_variable_names_preserve_case():
+    expression = parse_expression("Score")
+
+    assert isinstance(expression, NameExpression)
+    assert expression.name == "Score"

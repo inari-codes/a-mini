@@ -155,7 +155,7 @@ class Parser:
 
             if (
                 token.kind != TokenKind.IDENTIFIER
-                or token.value != word
+                or token.value.lower() != word.lower()
             ):
                 return False
 
@@ -252,8 +252,14 @@ class Parser:
 
         if (
             token.kind == TokenKind.IDENTIFIER
-            and token.value in ("true", "false")
+            and token.value.lower() in ("true", "false")
         ):
+            self.advance()
+
+            return BooleanLiteral(
+                location=SourceLocation(token.line, token.column),
+                value=token.value.lower() == "true",
+            )
             self.advance()
 
             return BooleanLiteral(
