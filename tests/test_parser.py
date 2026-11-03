@@ -1,17 +1,17 @@
 import pytest
 
 from amini.ast_nodes import (
+    AssignmentStatement,
     BinaryExpression,
     BinaryOperator,
     BooleanLiteral,
     NameExpression,
     NumberLiteral,
+    Program,
+    SayStatement,
     StringLiteral,
     UnaryExpression,
     UnaryOperator,
-    AssignmentStatement,
-    Program,
-    SayStatement,
 )
 from amini.parser import ParserError, parse_expression, parse_program
 
@@ -88,6 +88,7 @@ def test_missing_closing_parenthesis():
     with pytest.raises(ParserError):
         parse_expression("(10 + 5")
 
+
 def test_empty_expression():
     with pytest.raises(ParserError):
         parse_expression("")
@@ -118,6 +119,7 @@ def test_nested_unary_minus():
     assert isinstance(expression, UnaryExpression)
     assert isinstance(expression.operand, UnaryExpression)
 
+
 def test_parse_greater_than():
     expression = parse_expression("score is greater than 10")
 
@@ -130,6 +132,7 @@ def test_parse_more_than():
 
     assert isinstance(expression, BinaryExpression)
     assert expression.operator == BinaryOperator.GREATER
+
 
 def test_parse_true():
     expression = parse_expression("true")
@@ -180,6 +183,7 @@ def test_not_has_higher_precedence_than_and():
     assert isinstance(expression.left, UnaryExpression)
     assert expression.left.operator == UnaryOperator.NOT
 
+
 def test_keywords_are_case_insensitive():
     expression = parse_expression("TRUE AND FALSE")
 
@@ -200,6 +204,7 @@ def test_variable_names_preserve_case():
     assert isinstance(expression, NameExpression)
     assert expression.name == "Score"
 
+
 def test_parse_say_statement():
     program = parse_program('say "Hello"')
 
@@ -219,11 +224,7 @@ def test_parse_assignment_statement():
 
 
 def test_parse_multiple_statements():
-    program = parse_program(
-        'say "Hello"\n'
-        "set score to 100\n"
-        "say score"
-    )
+    program = parse_program('say "Hello"\nset score to 100\nsay score')
 
     assert len(program.statements) == 3
     assert isinstance(program.statements[0], SayStatement)
@@ -249,12 +250,7 @@ def test_parse_empty_program():
 
 
 def test_parse_program_with_blank_lines():
-    program = parse_program(
-        '\n'
-        'say "First"\n'
-        '\n'
-        'say "Second"\n'
-    )
+    program = parse_program('\nsay "First"\n\nsay "Second"\n')
 
     assert len(program.statements) == 2
 

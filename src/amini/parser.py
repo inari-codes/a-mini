@@ -1,4 +1,3 @@
-
 from .ast_nodes import (
     AssignmentStatement,
     BinaryExpression,
@@ -22,9 +21,7 @@ class ParserError(Exception):
     def __init__(self, message: str, token: Token) -> None:
         self.line = token.line
         self.column = token.column
-        super().__init__(
-            f"{message} at line {self.line}, column {self.column}"
-        )
+        super().__init__(f"{message} at line {self.line}, column {self.column}")
 
 
 class Parser:
@@ -59,10 +56,7 @@ class Parser:
     def expect_word(self, word: str) -> Token:
         token = self.current()
 
-        if (
-            token.kind != TokenKind.IDENTIFIER
-            or token.value.lower() != word.lower()
-        ):
+        if token.kind != TokenKind.IDENTIFIER or token.value.lower() != word.lower():
             raise ParserError(f"Expected '{word}'", token)
 
         return self.advance()
@@ -315,11 +309,7 @@ class Parser:
         token = self.current()
 
         if self.match(TokenKind.NUMBER):
-            value = (
-                float(token.value)
-                if "." in token.value
-                else int(token.value)
-            )
+            value = float(token.value) if "." in token.value else int(token.value)
 
             return NumberLiteral(
                 location=SourceLocation(token.line, token.column),
@@ -332,9 +322,9 @@ class Parser:
                 value=token.value,
             )
 
-        if (
-            token.kind == TokenKind.IDENTIFIER
-            and token.value.lower() in ("true", "false")
+        if token.kind == TokenKind.IDENTIFIER and token.value.lower() in (
+            "true",
+            "false",
         ):
             self.advance()
 
@@ -376,4 +366,3 @@ def parse_expression(source: str) -> Expression:
 
 def parse_program(source: str) -> Program:
     return Parser(tokenize(source)).parse_program()
-
