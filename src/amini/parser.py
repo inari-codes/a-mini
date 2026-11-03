@@ -2,6 +2,7 @@
 from .ast_nodes import (
     BinaryExpression,
     BinaryOperator,
+    BooleanLiteral,
     Expression,
     NameExpression,
     NumberLiteral,
@@ -53,6 +54,59 @@ class Parser:
         return self.advance()
 
     def parse_expression(self) -> Expression:
+        return self.parse_or()
+
+    def parse_or(self) -> Expression:
+        expression = self.parse_and()
+
+        while self.matches_words(("or",)):
+            operator_token = self.current()
+            self.advance()
+            right = self.parse_and()
+
+            expression = BinaryExpression(
+                location=SourceLocation(
+                    operator_token.line,
+                    operator_token.column,
+                ),
+                left=expression,
+                operator=BinaryOperator.OR,
+                right=right,
+            )
+
+        return expression
+
+    def parse_and(self) -> Expression:
+        expression = self.parse_not()
+
+        while self.matches_words(("and",)):
+            operator_token = self.current()
+            self.advance()
+            right = self.parse_not()
+
+            expression = BinaryExpression(
+                location=SourceLocation(
+                    operator_token.line,
+                    operator_token.column,
+                ),
+                left=expression,
+                operator=BinaryOperator.AND,
+                right=right,
+            )
+
+        return expression
+
+    def parse_not(self) -> Expression:
+        if self.matches_words(("not",)):
+            token = self.current()
+            self.advance()
+
+            return UnaryExpression(
+                location=SourceLocation(token.line, token.column),
+                operator=UnaryOperator.NOT,
+                operand=self.parse_not(),
+            )
+
         return self.parse_comparison()
 
     def parse_comparison(self) -> Expression:
@@ -194,6 +248,17 @@ class Parser:
             return StringLiteral(
                 location=SourceLocation(token.line, token.column),
                 value=token.value,
+            )
+
+        if (
+            token.kind == TokenKind.IDENTIFIER
+            and token.value in ("true", "false")
+        ):
+            self.advance()
+
+            return BooleanLiteral(
+                location=SourceLocation(token.line, token.column),
+                value=token.value == "true",
             )
 
         if self.match(TokenKind.IDENTIFIER):

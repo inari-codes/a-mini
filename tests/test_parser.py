@@ -3,6 +3,7 @@ import pytest
 from amini.ast_nodes import (
     BinaryExpression,
     BinaryOperator,
+    BooleanLiteral,
     NameExpression,
     NumberLiteral,
     StringLiteral,
@@ -126,3 +127,52 @@ def test_parse_more_than():
 
     assert isinstance(expression, BinaryExpression)
     assert expression.operator == BinaryOperator.GREATER
+
+def test_parse_true():
+    expression = parse_expression("true")
+
+    assert isinstance(expression, BooleanLiteral)
+    assert expression.value is True
+
+
+def test_parse_false():
+    expression = parse_expression("false")
+
+    assert isinstance(expression, BooleanLiteral)
+    assert expression.value is False
+
+
+def test_parse_and():
+    expression = parse_expression("true and false")
+
+    assert isinstance(expression, BinaryExpression)
+    assert expression.operator == BinaryOperator.AND
+
+
+def test_parse_or():
+    expression = parse_expression("true or false")
+
+    assert isinstance(expression, BinaryExpression)
+    assert expression.operator == BinaryOperator.OR
+
+
+def test_and_has_higher_precedence_than_or():
+    expression = parse_expression("true or false and true")
+
+    assert expression.operator == BinaryOperator.OR
+    assert expression.right.operator == BinaryOperator.AND
+
+
+def test_parse_not():
+    expression = parse_expression("not true")
+
+    assert isinstance(expression, UnaryExpression)
+    assert expression.operator == UnaryOperator.NOT
+
+
+def test_not_has_higher_precedence_than_and():
+    expression = parse_expression("not true and false")
+
+    assert expression.operator == BinaryOperator.AND
+    assert isinstance(expression.left, UnaryExpression)
+    assert expression.left.operator == UnaryOperator.NOT
