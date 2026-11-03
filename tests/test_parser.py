@@ -9,8 +9,11 @@ from amini.ast_nodes import (
     StringLiteral,
     UnaryExpression,
     UnaryOperator,
+    AssignmentStatement,
+    Program,
+    SayStatement,
 )
-from amini.parser import ParserError, parse_expression
+from amini.parser import ParserError, parse_expression, parse_program
 
 
 def test_parse_number():
@@ -196,3 +199,66 @@ def test_variable_names_preserve_case():
 
     assert isinstance(expression, NameExpression)
     assert expression.name == "Score"
+
+def test_parse_say_statement():
+    program = parse_program('say "Hello"')
+
+    assert len(program.statements) == 1
+    assert isinstance(program.statements[0], SayStatement)
+    assert program.statements[0].value.value == "Hello"
+
+
+def test_parse_assignment_statement():
+    program = parse_program("set score to 100")
+
+    statement = program.statements[0]
+
+    assert isinstance(statement, AssignmentStatement)
+    assert statement.name == "score"
+    assert statement.value.value == 100
+
+
+def test_parse_multiple_statements():
+    program = parse_program(
+        'say "Hello"\n'
+        "set score to 100\n"
+        "say score"
+    )
+
+    assert len(program.statements) == 3
+    assert isinstance(program.statements[0], SayStatement)
+    assert isinstance(program.statements[1], AssignmentStatement)
+    assert isinstance(program.statements[2], SayStatement)
+
+
+def test_parse_assignment_with_expression():
+    program = parse_program("set total to 10 + 5 * 2")
+
+    statement = program.statements[0]
+
+    assert isinstance(statement, AssignmentStatement)
+    assert statement.value.operator == BinaryOperator.ADD
+    assert statement.value.right.operator == BinaryOperator.MULTIPLY
+
+
+def test_parse_empty_program():
+    program = parse_program("")
+
+    assert isinstance(program, Program)
+    assert program.statements == ()
+
+
+def test_parse_program_with_blank_lines():
+    program = parse_program(
+        '\n'
+        'say "First"\n'
+        '\n'
+        'say "Second"\n'
+    )
+
+    assert len(program.statements) == 2
+
+
+def test_unknown_statement():
+    with pytest.raises(ParserError):
+        parse_program("dance")

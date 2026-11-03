@@ -1,11 +1,14 @@
 
 from .ast_nodes import (
+    AssignmentStatement,
     BinaryExpression,
     BinaryOperator,
     BooleanLiteral,
     Expression,
     NameExpression,
     NumberLiteral,
+    Program,
+    SayStatement,
     SourceLocation,
     StringLiteral,
     UnaryExpression,
@@ -53,6 +56,84 @@ class Parser:
 
         return self.advance()
 
+    def expect_word(self, word: str) -> Token:
+        token = self.current()
+
+        if (
+            token.kind != TokenKind.IDENTIFIER
+            or token.value.lower() != word.lower()
+        ):
+            raise ParserError(f"Expected '{word}'", token)
+
+        return self.advance()
+
+    # Programs and statements
+
+    def parse_program(self) -> Program:
+        statements = []
+        first_token = self.current()
+
+        while self.match(TokenKind.NEWLINE):
+            pass
+
+        while self.current().kind != TokenKind.EOF:
+            statements.append(self.parse_statement())
+
+            if self.current().kind not in (
+                TokenKind.NEWLINE,
+                TokenKind.EOF,
+            ):
+                raise ParserError(
+                    "Expected a new line after statement",
+                    self.current(),
+                )
+
+            while self.match(TokenKind.NEWLINE):
+                pass
+
+        return Program(
+            location=SourceLocation(
+                first_token.line,
+                first_token.column,
+            ),
+            statements=tuple(statements),
+        )
+
+    def parse_statement(self):
+        token = self.current()
+
+        if token.kind != TokenKind.IDENTIFIER:
+            raise ParserError("Expected a statement", token)
+
+        word = token.value.lower()
+
+        if word == "say":
+            self.advance()
+            return SayStatement(
+                location=SourceLocation(token.line, token.column),
+                value=self.parse_expression(),
+            )
+
+        if word == "set":
+            self.advance()
+
+            name_token = self.expect(
+                TokenKind.IDENTIFIER,
+                "Expected a variable name after 'set'",
+            )
+
+            self.expect_word("to")
+
+            return AssignmentStatement(
+                location=SourceLocation(token.line, token.column),
+                name=name_token.value,
+                value=self.parse_expression(),
+            )
+
+        raise ParserError("Unknown statement", token)
+
+    # Expressions
+
     def parse_expression(self) -> Expression:
         return self.parse_or()
 
@@ -60,8 +141,7 @@ class Parser:
         expression = self.parse_and()
 
         while self.matches_words(("or",)):
-            operator_token = self.current()
-            self.advance()
+            operator_token = self.advance()
             right = self.parse_and()
 
             expression = BinaryExpression(
@@ -80,8 +160,7 @@ class Parser:
         expression = self.parse_not()
 
         while self.matches_words(("and",)):
-            operator_token = self.current()
-            self.advance()
+            operator_token = self.advance()
             right = self.parse_not()
 
             expression = BinaryExpression(
@@ -98,8 +177,7 @@ class Parser:
 
     def parse_not(self) -> Expression:
         if self.matches_words(("not",)):
-            token = self.current()
-            self.advance()
+            token = self.advance()
 
             return UnaryExpression(
                 location=SourceLocation(token.line, token.column),
@@ -113,10 +191,14 @@ class Parser:
         left = self.parse_addition()
 
         comparisons = [
-            (("is", "greater", "than", "or", "equal", "to"),
-             BinaryOperator.GREATER_EQUAL),
-            (("is", "less", "than", "or", "equal", "to"),
-             BinaryOperator.LESS_EQUAL),
+            (
+                ("is", "greater", "than", "or", "equal", "to"),
+                BinaryOperator.GREATER_EQUAL,
+            ),
+            (
+                ("is", "less", "than", "or", "equal", "to"),
+                BinaryOperator.LESS_EQUAL,
+            ),
             (("is", "not", "equal", "to"), BinaryOperator.NOT_EQUAL),
             (("is", "greater", "than"), BinaryOperator.GREATER),
             (("is", "more", "than"), BinaryOperator.GREATER),
@@ -260,12 +342,6 @@ class Parser:
                 location=SourceLocation(token.line, token.column),
                 value=token.value.lower() == "true",
             )
-            self.advance()
-
-            return BooleanLiteral(
-                location=SourceLocation(token.line, token.column),
-                value=token.value == "true",
-            )
 
         if self.match(TokenKind.IDENTIFIER):
             return NameExpression(
@@ -296,4 +372,8 @@ def parse_expression(source: str) -> Expression:
     )
 
     return expression
+
+
+def parse_program(source: str) -> Program:
+    return Parser(tokenize(source)).parse_program()
 
