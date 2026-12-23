@@ -4,16 +4,30 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "a-mini"
-version = "0.1.0"
-description = "A simple, general-purpose programming language."
+dynamic = ["version"]
+description = "An accessible, English-oriented programming language."
+readme = "README.md"
 requires-python = ">=3.14"
 dependencies = []
 
+[project.scripts]
+amini = "amini.cli:main"
+aminipkg = "amini.package_cli:main"
+
 [project.optional-dependencies]
-dev = ["pytest", "ruff"]
+dev = ["pytest", "ruff", "build"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.dynamic]
+version = {attr = "amini._version.__version__"}
+
+[tool.setuptools.data-files]
+"share/a-mini/selfhost" = ["selfhost/compiler.mini", "selfhost/bootstrap.py"]
+"share/a-mini/examples" = ["examples/*.mini"]
+"share/a-mini/examples/modules" = ["examples/modules/*.mini"]
+"share/a-mini/examples/data" = ["examples/data/*.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

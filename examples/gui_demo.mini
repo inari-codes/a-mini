@@ -1,0 +1,51 @@
+import "gui.mini" as gui
+
+set app to gui.create_window("A Mini GUI Showcase", 480, 380)
+set heading to gui.label(app, "A MINI GUI SHOWCASE")
+set help to gui.label(app, "Tk and ttk desktop widgets")
+set count_label to gui.label(app, "Button clicks: 0")
+set add_button to gui.button(app, "Add one", "increment")
+set option to gui.checkbox(app, "Enable the demo option", false, "option")
+set name_input to gui.text_input(app, "Type here", "name")
+set submit_button to gui.button(app, "Show entered text", "submit")
+set status to gui.label(app, "Status: ready")
+set close_button to gui.button(app, "Close window", "close")
+set clicks to 0
+set running to true
+
+while running
+    set event to gui.next_event(app)
+    if event["type"] is equal to "close"
+        set running to false
+    else
+        if event["type"] is equal to "button" and event["name"] is equal to "increment"
+            set clicks to clicks + 1
+            gui.set_text(app, count_label, "Button clicks: " + to_string(clicks))
+            gui.set_text(app, status, "Status: button activated")
+        else
+            if event["type"] is equal to "checkbox" and event["name"] is equal to "option"
+                if event["checked"]
+                    gui.set_checked(app, option, true)
+                    gui.set_text(app, status, "Status: option enabled")
+                else
+                    gui.set_checked(app, option, false)
+                    gui.set_text(app, status, "Status: option disabled")
+                end
+            else
+                if event["type"] is equal to "button" and event["name"] is equal to "submit"
+                    gui.set_text(app, status, "Status: Hello, " + gui.get_text(app, name_input))
+                else
+                    if event["type"] is equal to "text" and event["name"] is equal to "name"
+                        gui.set_text(app, status, "Status: submitted " + event["text"])
+                    else
+                        if event["type"] is equal to "button" and event["name"] is equal to "close"
+                            set running to false
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
+gui.close(app)

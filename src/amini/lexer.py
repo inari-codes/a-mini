@@ -12,6 +12,8 @@ class LexerError(Exception):
 
 @dataclass(slots=True)
 class Lexer:
+    MAX_TOKENS = 200_000
+
     source: str
     position: int = 0
     line: int = 1
@@ -21,6 +23,8 @@ class Lexer:
         tokens: list[Token] = []
 
         while not self.is_at_end():
+            if len(tokens) >= self.MAX_TOKENS:
+                raise self.error(f"Token limit of {self.MAX_TOKENS} exceeded")
             char = self.current()
 
             if char in " \t\r":
@@ -168,6 +172,10 @@ class Lexer:
         column = self.column
         char = self.advance()
 
+        if char == "-" and self.current_is(">"):
+            self.advance()
+            return Token(TokenKind.ARROW, "->", line, column)
+
         single_symbols = {
             "+": TokenKind.PLUS,
             "-": TokenKind.MINUS,
@@ -175,7 +183,13 @@ class Lexer:
             "/": TokenKind.SLASH,
             "(": TokenKind.LEFT_PAREN,
             ")": TokenKind.RIGHT_PAREN,
+            "[": TokenKind.LEFT_BRACKET,
+            "]": TokenKind.RIGHT_BRACKET,
+            "{": TokenKind.LEFT_BRACE,
+            "}": TokenKind.RIGHT_BRACE,
             ",": TokenKind.COMMA,
+            ":": TokenKind.COLON,
+            ".": TokenKind.DOT,
         }
 
         if char in single_symbols:

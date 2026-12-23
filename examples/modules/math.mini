@@ -1,0 +1,3 @@
+function twice(value: Number) -> Number
+    return value * 2
+end

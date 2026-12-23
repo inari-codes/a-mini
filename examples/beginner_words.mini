@@ -1,0 +1,16 @@
+# Give an existing function a word that feels natural to you.
+alias shout to upper
+alias display to say
+
+define greet(name)
+    return "Hello, " + name
+finish
+
+let name be "Ada"
+let message be greet(name)
+
+if name is not equal to ""
+    display shout(message)
+otherwise
+    print "Please choose a name"
+finish

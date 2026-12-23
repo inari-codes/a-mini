@@ -22,7 +22,14 @@ class TokenKind(Enum):
     GREATER_EQUAL = auto()
 
     LEFT_PAREN = auto()
+    LEFT_BRACKET = auto()
+    RIGHT_BRACKET = auto()
+    LEFT_BRACE = auto()
+    RIGHT_BRACE = auto()
     RIGHT_PAREN = auto()
+    COLON = auto()
+    DOT = auto()
+    ARROW = auto()
     COMMA = auto()
 
     NEWLINE = auto()

@@ -1,0 +1,3 @@
+set message to json_decode("{\"ok\":true,\"items\":[1,null]}")
+say message["items"][0]
+say json_encode(message)

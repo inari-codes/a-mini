@@ -1,0 +1,10 @@
+async function worker(value)
+    await sleep(0.01)
+    emit("finished", value)
+    return value + 1
+end
+
+set task to spawn worker(4)
+set message to await receive("finished")
+say message
+say await task

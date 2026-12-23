@@ -1,0 +1,3 @@
+with open("data/message.txt", "r") as message
+    say read(message)
+end

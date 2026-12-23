@@ -1,0 +1,6 @@
+function first<T>(items: List<T>) -> T
+    return items[0]
+end
+
+set values to ["A Mini", "has generic functions"]
+say first(values)

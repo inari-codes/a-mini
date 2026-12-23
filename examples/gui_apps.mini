@@ -1,0 +1,39 @@
+# A small application using themed controls, a menu, tabs and a data table.
+set window to gui_window("A Mini Task List", 520, 400)
+gui_widget(window, {"id": 0, "kind": "menu", "text": "File", "items": ["About", "Close"]})
+gui_widget(window, {"id": 1, "kind": "notebook", "text": "", "fill": "both", "expand": true})
+gui_widget(window, {"id": 2, "kind": "frame", "text": "Tasks", "parent": 1})
+gui_widget(window, {"id": 3, "kind": "label", "text": "Task name", "parent": 2})
+gui_widget(window, {"id": 4, "kind": "input", "text": "", "parent": 2})
+gui_widget(window, {"id": 5, "kind": "button", "text": "Add task", "parent": 2})
+gui_widget(window, {"id": 6, "kind": "tree", "text": "", "parent": 2, "columns": ["Task"], "items": [], "fill": "both", "expand": true})
+gui_widget(window, {"id": 7, "kind": "frame", "text": "Settings", "parent": 1})
+gui_widget(window, {"id": 8, "kind": "label", "text": "Priority", "parent": 7})
+gui_widget(window, {"id": 9, "kind": "combobox", "text": "Normal", "items": ["Low", "Normal", "High"], "parent": 7})
+
+set tasks to []
+set running to true
+while running
+    set event to gui_next_event(window)
+    if event["type"] is equal to "close"
+        set running to false
+    else
+        if event["type"] is equal to "widget" and event["id"] is equal to 5
+            set name to gui_text(window, 4)
+            if name is not equal to ""
+                set tasks to append(tasks, [name])
+                gui_action(window, "items", {"id": 6, "items": tasks})
+                gui_action(window, "value", {"id": 4, "value": ""})
+            end
+        else
+            if event["type"] is equal to "widget" and event["id"] is equal to 0
+                if event["value"] is equal to "Close"
+                    set running to false
+                else
+                    gui_action(window, "dialog", {"kind": "info", "title": "About", "message": "A Mini Task List"})
+                end
+            end
+        end
+    end
+end
+gui_close(window)

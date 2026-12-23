@@ -1,0 +1,4 @@
+say "Hello from A Mini!"
+set score to 10
+say score + 5
+say true

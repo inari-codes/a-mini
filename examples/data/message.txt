@@ -1,0 +1,1 @@
+A Mini closes the file when the with block ends.

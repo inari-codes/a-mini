@@ -1,0 +1,88 @@
+# Desktop widgets provided by the host's themed GUI backend.
+function create_window(title, width, height)
+    return {"native": gui_window(title, width, height), "width": width, "height": height, "widgets": []}
+end
+
+function sync_widget(app, index)
+    set widget to app["widgets"][index]
+    gui_widget(app["native"], {"id": index, "kind": widget["kind"], "text": widget["text"], "event": get(widget, "event", ""), "checked": get(widget, "checked", false)})
+end
+
+function add_widget(app, widget)
+    set app["widgets"] to append(app["widgets"], widget)
+    set index to length(app["widgets"]) - 1
+    sync_widget(app, index)
+    return index
+end
+
+function label(app, text)
+    return add_widget(app, {"kind": "label", "text": text})
+end
+
+function button(app, text, event_name)
+    return add_widget(app, {"kind": "button", "text": text, "event": event_name})
+end
+
+function text_input(app, initial_text, event_name)
+    return add_widget(app, {"kind": "input", "text": initial_text, "event": event_name})
+end
+
+function checkbox(app, text, checked, event_name)
+    return add_widget(app, {"kind": "checkbox", "text": text, "checked": checked, "event": event_name})
+end
+
+function set_checked(app, widget_index, checked)
+    set widget to app["widgets"][widget_index]
+    set widget["checked"] to checked
+    sync_widget(app, widget_index)
+end
+
+function set_text(app, widget_index, text)
+    set widget to app["widgets"][widget_index]
+    set widget["text"] to text
+    sync_widget(app, widget_index)
+end
+
+function get_text(app, widget_index)
+    return gui_text(app["native"], widget_index)
+end
+
+function redraw(app)
+    set index to 0
+    while index is less than length(app["widgets"])
+        if app["widgets"][index]["kind"] is equal to "input"
+            set widget to app["widgets"][index]
+            set widget["text"] to gui_text(app["native"], index)
+        end
+        sync_widget(app, index)
+        set index to index + 1
+    end
+end
+
+function next_event(app)
+    while true
+        set event to gui_next_event(app["native"])
+        if event["type"] is equal to "close"
+            return event
+        end
+        if event["type"] is equal to "widget"
+            set index to event["id"]
+            set widget to app["widgets"][index]
+            if widget["kind"] is equal to "button"
+                return {"type": "button", "name": widget["event"], "widget": index}
+            end
+            if widget["kind"] is equal to "checkbox"
+                set widget["checked"] to event["checked"]
+                return {"type": "checkbox", "name": widget["event"], "checked": widget["checked"], "widget": index}
+            end
+            if widget["kind"] is equal to "input"
+                set widget["text"] to gui_text(app["native"], index)
+                return {"type": "text", "name": widget["event"], "text": widget["text"], "widget": index}
+            end
+        end
+    end
+end
+
+function close(app)
+    gui_close(app["native"])
+end

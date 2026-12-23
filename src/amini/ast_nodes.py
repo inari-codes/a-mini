@@ -72,8 +72,46 @@ class BooleanLiteral(Expression):
 
 
 @dataclass(frozen=True, slots=True)
+class NullLiteral(Expression):
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class AwaitExpression(Expression):
+    value: Expression
+
+
+@dataclass(frozen=True, slots=True)
+class SpawnExpression(Expression):
+    call: Expression
+
+
+@dataclass(frozen=True, slots=True)
 class NameExpression(Expression):
     name: str
+
+
+@dataclass(frozen=True, slots=True)
+class CallExpression(Expression):
+    name: str
+    arguments: tuple[Expression, ...]
+    module_name: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ListExpression(Expression):
+    elements: tuple[Expression, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class MapExpression(Expression):
+    entries: tuple[tuple[Expression, Expression], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class IndexExpression(Expression):
+    collection: Expression
+    index: Expression
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,8 +136,79 @@ class SayStatement(Statement):
 
 
 @dataclass(frozen=True, slots=True)
+class ExpressionStatement(Statement):
+    value: Expression
+
+
+@dataclass(frozen=True, slots=True)
 class AssignmentStatement(Statement):
     name: str
+    value: Expression
+    index: Expression | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class IfStatement(Statement):
+    condition: Expression
+    then_branch: tuple[Statement, ...]
+    else_branch: tuple[Statement, ...] | None
+
+
+@dataclass(frozen=True, slots=True)
+class WhileStatement(Statement):
+    condition: Expression
+    body: tuple[Statement, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class TypeReference:
+    name: str
+    arguments: tuple[TypeReference, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class Parameter:
+    name: str
+    type_annotation: TypeReference | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class FunctionDefinitionStatement(Statement):
+    name: str
+    type_parameters: tuple[str, ...]
+    parameters: tuple[Parameter, ...]
+    return_type: TypeReference | None
+    body: tuple[Statement, ...]
+    is_async: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ReturnStatement(Statement):
+    value: Expression | None
+
+
+@dataclass(frozen=True, slots=True)
+class ImportStatement(Statement):
+    path: str
+    alias: str
+
+
+@dataclass(frozen=True, slots=True)
+class TryStatement(Statement):
+    body: tuple[Statement, ...]
+    error_name: str
+    handler: tuple[Statement, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class WithStatement(Statement):
+    resource: Expression
+    name: str
+    body: tuple[Statement, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ThrowStatement(Statement):
     value: Expression
 
 

@@ -1,0 +1,5 @@
+set words to split("red,green,blue", ",")
+set words to append(words, "gold")
+say join(words, " | ")
+say sort([4, 1, 3, 2])
+say [parse_int("42"), parse_float("3.5"), utc_now()]

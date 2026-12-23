@@ -258,3 +258,114 @@ def test_parse_program_with_blank_lines():
 def test_unknown_statement():
     with pytest.raises(ParserError):
         parse_program("dance")
+
+
+def test_parse_if_statement():
+    from amini.ast_nodes import IfStatement
+
+    program = parse_program(
+        """
+        if true
+            say "Passed!"
+        end
+        """
+    )
+
+    statement = program.statements[0]
+
+    assert isinstance(statement, IfStatement)
+    assert len(statement.then_branch) == 1
+    assert statement.else_branch is None
+
+
+def test_parse_if_else_statement():
+    from amini.ast_nodes import IfStatement
+
+    program = parse_program(
+        """
+        if false
+            say "Passed!"
+        else
+            say "Failed!"
+        end
+        """
+    )
+
+    statement = program.statements[0]
+
+    assert isinstance(statement, IfStatement)
+    assert len(statement.then_branch) == 1
+    assert len(statement.else_branch) == 1
+
+
+def test_parse_nested_if_statement():
+    from amini.ast_nodes import IfStatement
+
+    program = parse_program(
+        """
+        if true
+            if false
+                say "A"
+            end
+        end
+        """
+    )
+
+    outer = program.statements[0]
+    inner = outer.then_branch[0]
+
+    assert isinstance(outer, IfStatement)
+    assert isinstance(inner, IfStatement)
+
+
+def test_parse_if_without_end_raises_error():
+    import pytest
+
+    from amini.parser import ParserError
+
+    with pytest.raises(ParserError):
+        parse_program(
+            """
+            if true
+                say "Hello"
+            """
+        )
+
+
+def test_parse_while_statement():
+    from amini.ast_nodes import WhileStatement
+
+    program = parse_program(
+        """
+        while count is less than 3
+            say count
+        end
+        """
+    )
+
+    statement = program.statements[0]
+    assert isinstance(statement, WhileStatement)
+    assert len(statement.body) == 1
+
+
+def test_parse_nested_while_and_if_statements():
+    from amini.ast_nodes import IfStatement, WhileStatement
+
+    program = parse_program(
+        """
+        while true
+            if false
+                say "A"
+            end
+        end
+        """
+    )
+
+    outer = program.statements[0]
+    assert isinstance(outer, WhileStatement)
+    assert isinstance(outer.body[0], IfStatement)
+
+
+def test_parse_while_without_end_raises_error():
+    with pytest.raises(ParserError):
+        parse_program("while true\n    say 1\n")

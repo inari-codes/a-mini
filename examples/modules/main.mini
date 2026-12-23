@@ -1,0 +1,2 @@
+import "math.mini" as math
+say math.twice(21)

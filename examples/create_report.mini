@@ -1,0 +1,5 @@
+# Grant write access to the examples directory to run this program.
+with open("report.txt", "w") as report
+    write(report, "A Mini report\n")
+end
+say "Created report.txt"

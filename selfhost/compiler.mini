@@ -1,0 +1,849 @@
+# A Mini compiler. Set AMINI_SOURCE to source text or @ followed by a file path.
+# The output is portable bytecode v2. All parsing and code generation run in A Mini.
+
+function tokenize(source)
+    set tokens to {}
+    set count to 0
+    set pos to 0
+    set line to 1
+    set column to 1
+    set size to length(source)
+    set carriage to json_decode("\"\\r\"")
+    set spaces to " \t" + carriage
+    set symbols to "+-*/()[]{}:,.=!<>"
+    set delimiters to spaces + symbols + "\n#\""
+    while pos is less than size
+        set c to source[pos]
+        set start to pos
+        set token_line to line
+        set token_column to column
+        set kind to ""
+        set value to ""
+        if contains(spaces, c)
+            set pos to pos + 1
+        otherwise
+            if c is equal to "\n"
+                set pos to pos + 1
+                set kind to "nl"
+                set value to "\n"
+            otherwise
+                if c is equal to "#"
+                    while pos is less than size and source[pos] is not equal to "\n"
+                        set pos to pos + 1
+                    end
+                otherwise
+                    if c is equal to "\""
+                        set pos to pos + 1
+                        set escaped to false
+                        set done to false
+                        while pos is less than size and not done
+                            set part to source[pos]
+                            set pos to pos + 1
+                            if part is equal to "\n"
+                                throw "Unterminated string at line " + to_string(line)
+                            end
+                            if escaped
+                                set escaped to false
+                            otherwise
+                                if part is equal to "\\"
+                                    set escaped to true
+                                otherwise
+                                    if part is equal to "\""
+                                        set done to true
+                                    end
+                                end
+                            end
+                        end
+                        if not done
+                            throw "Unterminated string at line " + to_string(line)
+                        end
+                        set kind to "string"
+                        set value to json_decode(slice(source, start, pos))
+                    otherwise
+                        if contains("0123456789", c)
+                            set pos to pos + 1
+                            while pos is less than size and contains("0123456789", source[pos])
+                                set pos to pos + 1
+                            end
+                            if pos + 1 is less than size and source[pos] is equal to "." and contains("0123456789", source[pos + 1])
+                                set pos to pos + 1
+                                while pos is less than size and contains("0123456789", source[pos])
+                                    set pos to pos + 1
+                                end
+                            end
+                            set kind to "number"
+                            set value to slice(source, start, pos)
+                        otherwise
+                            if contains(symbols, c)
+                                set pos to pos + 1
+                                if pos is less than size
+                                    if (c is equal to "-" and source[pos] is equal to ">") or ((c is equal to "=" or c is equal to "!" or c is equal to "<" or c is equal to ">") and source[pos] is equal to "=")
+                                        set pos to pos + 1
+                                    end
+                                end
+                                set kind to "sym"
+                                set value to slice(source, start, pos)
+                            otherwise
+                                while pos is less than size and not contains(delimiters, source[pos])
+                                    set pos to pos + 1
+                                end
+                                if pos is equal to start
+                                    throw "Unexpected character at line " + to_string(line)
+                                end
+                                set kind to "id"
+                                set value to slice(source, start, pos)
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        if kind is not equal to ""
+            set tokens[count] to [kind, value, token_line, token_column]
+            set count to count + 1
+        end
+        if kind is equal to "nl"
+            set line to line + 1
+            set column to 1
+        otherwise
+            set column to column + pos - start
+        end
+    end
+    set tokens[count] to ["eof", "", line, column]
+    return tokens
+end
+
+function current(s)
+    return s["tokens"][s["pos"]]
+end
+
+function take(s)
+    set token to current(s)
+    if token[0] is not equal to "eof"
+        set s["pos"] to s["pos"] + 1
+    end
+    return token
+end
+
+function at(s, word)
+    set token to current(s)
+    if token[0] is equal to "id"
+        return lower(token[1]) is equal to word
+    end
+    return token[0] is equal to "sym" and token[1] is equal to word
+end
+
+function fail(s, message)
+    set token to current(s)
+    throw message + " at line " + to_string(token[2]) + ", column " + to_string(token[3])
+end
+
+function expect(s, word)
+    if not at(s, word)
+        fail(s, "Expected " + word)
+    end
+    return take(s)
+end
+
+function identifier(s)
+    if current(s)[0] is not equal to "id"
+        fail(s, "Expected a name")
+    end
+    return take(s)[1]
+end
+
+function skip_lines(s)
+    while current(s)[0] is equal to "nl"
+        take(s)
+    end
+end
+
+function newline(s)
+    if current(s)[0] is not equal to "nl" and current(s)[0] is not equal to "eof"
+        fail(s, "Expected a new line")
+    end
+    skip_lines(s)
+end
+
+function write_instruction(s, op, args, token)
+    set instruction to extend([op], args)
+    set instruction to append(instruction, token[2])
+    set instruction to append(instruction, token[3])
+    set code to s["code"]
+    set index to s["pc"]
+    set code[index] to instruction
+    set s["pc"] to index + 1
+    return index
+end
+
+function patch(s, index, target)
+    set code to s["code"]
+    set instruction to code[index]
+    set instruction[1] to target
+    # A jump destination is a barrier for local constant folding.
+    if target is equal to s["pc"] and target is greater than s["fold_floor"]
+        set s["fold_floor"] to target
+    end
+end
+
+function code_list(s)
+    set code to s["code"]
+    set ordered to {}
+    set i to 0
+    while i is less than s["pc"]
+        set ordered[i] to code[i]
+        set i to i + 1
+    end
+    return values(ordered)
+end
+
+function fold_binary(op, left, right)
+    if op is equal to "ADD"
+        return left + right
+    end
+    if op is equal to "SUBTRACT"
+        return left - right
+    end
+    if op is equal to "MULTIPLY"
+        return left * right
+    end
+    if op is equal to "DIVIDE"
+        return left / right
+    end
+    if op is equal to "EQUAL"
+        return left is equal to right
+    end
+    if op is equal to "NOT_EQUAL"
+        return left is not equal to right
+    end
+    if op is equal to "LESS"
+        return left is less than right
+    end
+    if op is equal to "LESS_EQUAL"
+        return left is less than or equal to right
+    end
+    if op is equal to "GREATER"
+        return left is greater than right
+    end
+    if op is equal to "GREATER_EQUAL"
+        return left is greater than or equal to right
+    end
+    throw "Cannot fold this operation"
+end
+
+function binary(s, op, token)
+    # Fold only adjacent constants. Invalid operations remain runtime operations.
+    set pc to s["pc"]
+    set code to s["code"]
+    if pc - 2 is greater than or equal to s["fold_floor"]
+        set left to code[pc - 2]
+        set right to code[pc - 1]
+        if left[0] is equal to "CONST" and right[0] is equal to "CONST"
+            set folded to false
+            try
+                set value to fold_binary(op, left[1], right[1])
+                set folded to true
+            catch problem
+                set folded to false
+            end
+            if folded
+                set s["pc"] to pc - 2
+                write_instruction(s, "CONST", [value], token)
+                return
+            end
+        end
+    end
+    write_instruction(s, "BINARY", [op], token)
+end
+
+function unary(s, op, token)
+    set pc to s["pc"]
+    if pc - 1 is greater than or equal to s["fold_floor"]
+        set code to s["code"]
+        set operand to code[pc - 1]
+        if operand[0] is equal to "CONST"
+            set folded to false
+            try
+                if op is equal to "NEGATE"
+                    set value to -operand[1]
+                otherwise
+                    set value to not operand[1]
+                end
+                set folded to true
+            catch problem
+                set folded to false
+            end
+            if folded
+                set operand[1] to value
+                return
+            end
+        end
+    end
+    write_instruction(s, "UNARY", [op], token)
+end
+
+function resolve(s, name)
+    set aliases to s["aliases"]
+    while has_key(aliases, name)
+        set name to aliases[name]
+    end
+    return name
+end
+
+function keyword(s, name)
+    set name to resolve(s, name)
+    set words to {"print": "say", "show": "say", "let": "set", "define": "function", "otherwise": "else", "finish": "end"}
+    return get(words, lower(name), lower(name))
+end
+
+function builtin(name)
+    set names to split("open read write slice json_encode json_decode sleep emit receive http_get http_post gui_window gui_render gui_widget gui_text gui_action gui_next_event gui_close to_string parse_int parse_float utc_now env length lower upper trim split join replace starts_with ends_with contains get has_key merge append extend remove sort reverse keys values unique range")
+    return contains(names, name)
+end
+
+function parse_type(s)
+    set name to identifier(s)
+    set args to []
+    if at(s, "<")
+        take(s)
+        set args to append(args, parse_type(s))
+        while at(s, ",")
+            take(s)
+            set args to append(args, parse_type(s))
+        end
+        expect(s, ">")
+    end
+    return [name, args]
+end
+
+function parse_primary(s)
+    set token to take(s)
+    set kind to token[0]
+    set value to token[1]
+    if kind is equal to "number"
+        if contains(value, ".")
+            write_instruction(s, "CONST", [parse_float(value)], token)
+        otherwise
+            write_instruction(s, "CONST", [parse_int(value)], token)
+        end
+    otherwise
+        if kind is equal to "string"
+            write_instruction(s, "CONST", [value], token)
+        otherwise
+            if kind is equal to "id"
+                if lower(value) is equal to "true"
+                    write_instruction(s, "CONST", [true], token)
+                otherwise
+                    if lower(value) is equal to "false"
+                        write_instruction(s, "CONST", [false], token)
+                    otherwise
+                        if lower(value) is equal to "null"
+                            write_instruction(s, "CONST", [null], token)
+                        otherwise
+                            set module_name to ""
+                            set name to value
+                            if at(s, ".")
+                                take(s)
+                                set module_name to name
+                                set name to identifier(s)
+                            otherwise
+                                set name to resolve(s, name)
+                            end
+                            if at(s, "(")
+                                take(s)
+                                if module_name is not equal to ""
+                                    write_instruction(s, "PREPARE_MODULE", [module_name, name], token)
+                                otherwise
+                                    if not builtin(name)
+                                        write_instruction(s, "PREPARE_USER", [name], token)
+                                    end
+                                end
+                                set count to 0
+                                if not at(s, ")")
+                                    parse_expression(s)
+                                    set count to 1
+                                    while at(s, ",")
+                                        take(s)
+                                        parse_expression(s)
+                                        set count to count + 1
+                                    end
+                                end
+                                expect(s, ")")
+                                if module_name is not equal to ""
+                                    write_instruction(s, "CALL_MODULE_PREPARED", [name, count], token)
+                                otherwise
+                                    if builtin(name)
+                                        write_instruction(s, "CALL", [name, count], token)
+                                    otherwise
+                                        write_instruction(s, "CALL_PREPARED", [name, count], token)
+                                    end
+                                end
+                            otherwise
+                                if module_name is not equal to ""
+                                    fail(s, "Expected a module call")
+                                end
+                                write_instruction(s, "LOAD", [name], token)
+                            end
+                        end
+                    end
+                end
+            otherwise
+                if kind is equal to "sym" and value is equal to "("
+                    parse_expression(s)
+                    expect(s, ")")
+                otherwise
+                    if kind is equal to "sym" and value is equal to "["
+                        set count to 0
+                        if not at(s, "]")
+                            parse_expression(s)
+                            set count to 1
+                            while at(s, ",")
+                                take(s)
+                                parse_expression(s)
+                                set count to count + 1
+                            end
+                        end
+                        expect(s, "]")
+                        write_instruction(s, "LIST", [count], token)
+                    otherwise
+                        if kind is equal to "sym" and value is equal to "{"
+                            write_instruction(s, "MAP_NEW", [], token)
+                            if not at(s, "}")
+                                parse_expression(s)
+                                expect(s, ":")
+                                parse_expression(s)
+                                write_instruction(s, "MAP_SET", [], token)
+                                while at(s, ",")
+                                    take(s)
+                                    parse_expression(s)
+                                    expect(s, ":")
+                                    parse_expression(s)
+                                    write_instruction(s, "MAP_SET", [], token)
+                                end
+                            end
+                            expect(s, "}")
+                        otherwise
+                            fail(s, "Expected an expression")
+                        end
+                    end
+                end
+            end
+        end
+    end
+    while at(s, "[")
+        set index_token to take(s)
+        parse_expression(s)
+        expect(s, "]")
+        write_instruction(s, "GET", [], index_token)
+    end
+end
+
+function parse_unary(s)
+    if at(s, "-")
+        set token to take(s)
+        parse_unary(s)
+        unary(s, "NEGATE", token)
+    otherwise
+        if at(s, "await")
+            set token to take(s)
+            parse_unary(s)
+            write_instruction(s, "AWAIT", [], token)
+        otherwise
+            if at(s, "spawn")
+                set token to take(s)
+                parse_primary(s)
+                write_instruction(s, "SPAWN", [], token)
+            otherwise
+                parse_primary(s)
+            end
+        end
+    end
+end
+
+function parse_product(s)
+    parse_unary(s)
+    while at(s, "*") or at(s, "/")
+        set token to take(s)
+        parse_unary(s)
+        set op to "MULTIPLY"
+        if token[1] is equal to "/"
+            set op to "DIVIDE"
+        end
+        binary(s, op, token)
+    end
+end
+
+function parse_sum(s)
+    parse_product(s)
+    while at(s, "+") or at(s, "-")
+        set token to take(s)
+        parse_product(s)
+        set op to "ADD"
+        if token[1] is equal to "-"
+            set op to "SUBTRACT"
+        end
+        binary(s, op, token)
+    end
+end
+
+function parse_comparison(s)
+    parse_sum(s)
+    if at(s, "is")
+        set token to take(s)
+        set op to "EQUAL"
+        if at(s, "not")
+            take(s)
+            set op to "NOT_EQUAL"
+            expect(s, "equal")
+            expect(s, "to")
+        otherwise
+            if at(s, "equal")
+                take(s)
+                expect(s, "to")
+            otherwise
+                if at(s, "less") or at(s, "greater") or at(s, "more")
+                    set direction to take(s)[1]
+                    set op to "GREATER"
+                    if direction is equal to "less"
+                        set op to "LESS"
+                    end
+                    expect(s, "than")
+                    if at(s, "or")
+                        take(s)
+                        expect(s, "equal")
+                        expect(s, "to")
+                        if op is equal to "LESS"
+                            set op to "LESS_EQUAL"
+                        otherwise
+                            set op to "GREATER_EQUAL"
+                        end
+                    end
+                otherwise
+                    fail(s, "Expected a comparison")
+                end
+            end
+        end
+        parse_sum(s)
+        binary(s, op, token)
+    end
+end
+
+function parse_not(s)
+    if at(s, "not")
+        set token to take(s)
+        parse_not(s)
+        unary(s, "NOT", token)
+    otherwise
+        parse_comparison(s)
+    end
+end
+
+function parse_and(s)
+    parse_not(s)
+    while at(s, "and")
+        set token to take(s)
+        set branch to write_instruction(s, "JUMP_FALSE", [0], token)
+        parse_not(s)
+        write_instruction(s, "ASSERT_BOOL", [], token)
+        set done to write_instruction(s, "JUMP", [0], token)
+        patch(s, branch, s["pc"])
+        write_instruction(s, "CONST", [false], token)
+        patch(s, done, s["pc"])
+    end
+end
+
+function parse_expression(s)
+    parse_and(s)
+    while at(s, "or")
+        set token to take(s)
+        set branch to write_instruction(s, "JUMP_TRUE", [0], token)
+        parse_and(s)
+        write_instruction(s, "ASSERT_BOOL", [], token)
+        set done to write_instruction(s, "JUMP", [0], token)
+        patch(s, branch, s["pc"])
+        write_instruction(s, "CONST", [true], token)
+        patch(s, done, s["pc"])
+    end
+end
+
+function new_code(s)
+    set s["code"] to {}
+    set s["pc"] to 0
+    set s["fold_floor"] to 0
+end
+
+function append_code(s, instructions)
+    set offset to s["pc"]
+    set i to 0
+    while i is less than length(instructions)
+        set instruction to instructions[i]
+        if instruction[0] is equal to "JUMP" or instruction[0] is equal to "JUMP_FALSE" or instruction[0] is equal to "JUMP_TRUE"
+            set instruction[1] to instruction[1] + offset
+        end
+        set code to s["code"]
+        set code[s["pc"]] to instruction
+        set s["pc"] to s["pc"] + 1
+        set i to i + 1
+    end
+    set s["fold_floor"] to s["pc"]
+end
+
+function block(s, stops)
+    skip_lines(s)
+    while current(s)[0] is not equal to "eof"
+        if current(s)[0] is equal to "id" and contains(stops, keyword(s, current(s)[1]))
+            return
+        end
+        statement(s)
+        newline(s)
+    end
+    if length(stops) is greater than 0
+        fail(s, "Unexpected end of source")
+    end
+end
+
+function function_definition(s, token, is_async)
+    if keyword(s, current(s)[1]) is not equal to "function"
+        fail(s, "Expected function")
+    end
+    take(s)
+    set name to identifier(s)
+    set type_parameters to []
+    if at(s, "<")
+        take(s)
+        set type_parameters to append(type_parameters, identifier(s))
+        while at(s, ",")
+            take(s)
+            set type_parameters to append(type_parameters, identifier(s))
+        end
+        expect(s, ">")
+    end
+    expect(s, "(")
+    set parameters to []
+    set parameter_types to []
+    if not at(s, ")")
+        set done to false
+        while not done
+            set parameters to append(parameters, identifier(s))
+            set annotation to null
+            if at(s, ":")
+                take(s)
+                set annotation to parse_type(s)
+            end
+            set parameter_types to append(parameter_types, annotation)
+            if at(s, ",")
+                take(s)
+            otherwise
+                set done to true
+            end
+        end
+    end
+    expect(s, ")")
+    set return_type to null
+    if at(s, "->")
+        take(s)
+        set return_type to parse_type(s)
+    end
+    newline(s)
+    set s["function_count"] to s["function_count"] + 1
+    set id to "fn" + to_string(s["function_count"])
+    set outer_code to s["code"]
+    set outer_pc to s["pc"]
+    set outer_floor to s["fold_floor"]
+    new_code(s)
+    block(s, ["end"])
+    take(s)
+    write_instruction(s, "CONST", [null], token)
+    write_instruction(s, "RETURN", [], token)
+    set body to code_list(s)
+    set functions to s["functions"]
+    set functions[id] to {"name": name, "parameters": parameters, "parameter_types": parameter_types, "type_parameters": type_parameters, "return_type": return_type, "is_async": is_async, "location": [token[2], token[3]], "code": body}
+    set s["code"] to outer_code
+    set s["pc"] to outer_pc
+    set s["fold_floor"] to outer_floor
+    write_instruction(s, "DEFINE_FUNCTION", [name, id], token)
+end
+
+function statement(s)
+    set token to current(s)
+    set word to ""
+    if token[0] is equal to "id"
+        set word to keyword(s, token[1])
+    end
+    if word is equal to "alias"
+        take(s)
+        set name to identifier(s)
+        expect(s, "to")
+        set target to resolve(s, identifier(s))
+        if name is equal to target
+            fail(s, "Alias refers to itself")
+        end
+        set aliases to s["aliases"]
+        set aliases[name] to target
+        return
+    end
+    write_instruction(s, "TICK", [], token)
+    if word is equal to "say"
+        take(s)
+        parse_expression(s)
+        write_instruction(s, "PRINT", [], token)
+    otherwise
+        if word is equal to "set"
+            take(s)
+            set name to identifier(s)
+            set indexed to false
+            if at(s, "[")
+                take(s)
+                set outer_code to s["code"]
+                set outer_pc to s["pc"]
+                set outer_floor to s["fold_floor"]
+                new_code(s)
+                parse_expression(s)
+                expect(s, "]")
+                set index_code to code_list(s)
+                set s["code"] to outer_code
+                set s["pc"] to outer_pc
+                set s["fold_floor"] to outer_floor
+                set indexed to true
+            end
+            if at(s, "be")
+                take(s)
+            otherwise
+                expect(s, "to")
+            end
+            parse_expression(s)
+            if indexed
+                write_instruction(s, "LOAD", [name], token)
+                append_code(s, index_code)
+                write_instruction(s, "STORE_INDEX_VALUE", [], token)
+            otherwise
+                write_instruction(s, "STORE", [name], token)
+            end
+        otherwise
+            if word is equal to "if"
+                take(s)
+                parse_expression(s)
+                set branch to write_instruction(s, "JUMP_FALSE", [0], token)
+                newline(s)
+                block(s, ["else", "end"])
+                if keyword(s, current(s)[1]) is equal to "else"
+                    take(s)
+                    newline(s)
+                    set done to write_instruction(s, "JUMP", [0], token)
+                    patch(s, branch, s["pc"])
+                    block(s, ["end"])
+                    patch(s, done, s["pc"])
+                otherwise
+                    patch(s, branch, s["pc"])
+                end
+                take(s)
+            otherwise
+                if word is equal to "while"
+                    take(s)
+                    set start to s["pc"]
+                    write_instruction(s, "TICK", [], token)
+                    parse_expression(s)
+                    set branch to write_instruction(s, "JUMP_FALSE", [0], token)
+                    newline(s)
+                    block(s, ["end"])
+                    take(s)
+                    write_instruction(s, "JUMP", [start], token)
+                    patch(s, branch, s["pc"])
+                otherwise
+                    if word is equal to "function" or word is equal to "async"
+                        set is_async to false
+                        if word is equal to "async"
+                            take(s)
+                            set is_async to true
+                        end
+                        function_definition(s, token, is_async)
+                    otherwise
+                        if word is equal to "return"
+                            take(s)
+                            if current(s)[0] is equal to "nl" or current(s)[0] is equal to "eof"
+                                write_instruction(s, "CONST", [null], token)
+                            otherwise
+                                parse_expression(s)
+                            end
+                            write_instruction(s, "RETURN", [], token)
+                        otherwise
+                            if word is equal to "throw"
+                                take(s)
+                                parse_expression(s)
+                                write_instruction(s, "THROW", [], token)
+                            otherwise
+                                if word is equal to "import"
+                                    take(s)
+                                    set path to take(s)
+                                    if path[0] is not equal to "string"
+                                        fail(s, "Expected a quoted path")
+                                    end
+                                    expect(s, "as")
+                                    write_instruction(s, "IMPORT", [path[1], identifier(s)], token)
+                                otherwise
+                                    if word is equal to "with"
+                                        take(s)
+                                        parse_expression(s)
+                                        expect(s, "as")
+                                        set name to identifier(s)
+                                        write_instruction(s, "WITH_ENTER", [name], token)
+                                        newline(s)
+                                        block(s, ["end"])
+                                        take(s)
+                                        write_instruction(s, "WITH_EXIT", [], token)
+                                    otherwise
+                                        if word is equal to "try"
+                                            take(s)
+                                            set handler to write_instruction(s, "TRY_BEGIN", [0, ""], token)
+                                            newline(s)
+                                            block(s, ["catch"])
+                                            take(s)
+                                            set name to identifier(s)
+                                            newline(s)
+                                            write_instruction(s, "TRY_END", [], token)
+                                            set done to write_instruction(s, "JUMP", [0], token)
+                                            patch(s, handler, s["pc"])
+                                            set code to s["code"]
+                                            set instruction to code[handler]
+                                            set instruction[2] to name
+                                            block(s, ["end"])
+                                            take(s)
+                                            patch(s, done, s["pc"])
+                                        otherwise
+                                            if token[0] is not equal to "id" or (word is not equal to "await" and word is not equal to "spawn" and s["tokens"][s["pos"] + 1][1] is not equal to "(" and s["tokens"][s["pos"] + 1][1] is not equal to ".")
+                                                fail(s, "Unknown statement")
+                                            end
+                                            parse_expression(s)
+                                            write_instruction(s, "POP", [], token)
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
+function compile_source(source)
+    set s to {"tokens": tokenize(source), "pos": 0, "code": {}, "pc": 0, "fold_floor": 0, "functions": {}, "function_count": 0, "aliases": {}}
+    block(s, [])
+    write_instruction(s, "HALT", [], current(s))
+    return json_encode({"format": "amini-bytecode", "version": 2, "step_metering": "statements", "code": code_list(s), "functions": s["functions"]})
+end
+
+function read_source(path)
+    with open(path, "r") as input
+        return read(input)
+    end
+end
+
+# A file input requires a read grant from the host.
+set source to env("AMINI_SOURCE", "say 42")
+if starts_with(source, "@")
+    set input_path to slice(source, 1, length(source))
+    set source to read_source(input_path)
+end
+say compile_source(source)

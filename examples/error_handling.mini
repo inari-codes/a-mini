@@ -1,0 +1,5 @@
+try
+    throw "A Mini error"
+catch problem
+    say problem
+end

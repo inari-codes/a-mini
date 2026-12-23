@@ -1,0 +1,6 @@
+set count to 1
+
+while count is less than or equal to 5
+    say count
+    set count to count + 1
+end

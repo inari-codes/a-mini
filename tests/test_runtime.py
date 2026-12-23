@@ -171,3 +171,97 @@ def test_addition_rejects_mixed_types():
     )
     with pytest.raises(MiniRuntimeError, match="two numbers or two strings"):
         runtime.evaluate(expression)
+
+
+def test_while_loop_executes_until_condition_is_false():
+    from amini import run
+
+    output = []
+    run(
+        """
+        set count to 1
+        while count is less than or equal to 5
+            say count
+            set count to count + 1
+        end
+        """,
+        output=output.append,
+    )
+
+    assert output == [1, 2, 3, 4, 5]
+
+
+def test_nested_while_and_if_execute():
+    from amini import run
+
+    output = []
+    run(
+        """
+        set outer to 0
+        while outer is less than 2
+            set inner to 0
+            while inner is less than 2
+                if inner is equal to 1
+                    say outer
+                end
+                set inner to inner + 1
+            end
+            set outer to outer + 1
+        end
+        """,
+        output=output.append,
+    )
+
+    assert output == [0, 1]
+
+
+def test_while_condition_must_be_boolean():
+    from amini import run
+
+    with pytest.raises(MiniRuntimeError, match="While condition must be a boolean"):
+        run("while 1\n    say 1\nend\n")
+
+
+def test_execution_step_limit_reports_location_that_exceeds_budget():
+    from amini import run
+
+    with pytest.raises(
+        MiniRuntimeError, match="Execution step limit of 10 exceeded"
+    ) as exc:
+        run("while true\n    say 1\nend\n", max_steps=10)
+
+    assert exc.value.location.line == 2
+
+
+def test_nested_loops_share_one_execution_step_budget():
+    from amini import run
+
+    with pytest.raises(MiniRuntimeError, match="Execution step limit"):
+        run(
+            """
+            set outer to 0
+            while outer is less than 3
+                set inner to 0
+                while inner is less than 3
+                    set inner to inner + 1
+                end
+                set outer to outer + 1
+            end
+            """,
+            max_steps=10,
+        )
+
+
+def test_runtime_rejects_invalid_step_limits():
+    with pytest.raises(ValueError, match="at least 1"):
+        Runtime(max_steps=0)
+
+    with pytest.raises(TypeError, match="integer"):
+        Runtime(max_steps=True)
+
+
+def test_execution_step_limit_stops_empty_infinite_loop():
+    from amini import run
+
+    with pytest.raises(MiniRuntimeError, match="Execution step limit"):
+        run("while true\nend\n", max_steps=5)

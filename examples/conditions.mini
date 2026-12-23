@@ -1,0 +1,7 @@
+set score to 15
+
+if score is greater than 10
+    say "Passed!"
+else
+    say "Try again!"
+end
