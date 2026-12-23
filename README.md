@@ -1,7 +1,7 @@
 # A Mini
 
 A Mini is an English-oriented programming language with readable, line-oriented
-syntax. Version 1.0 includes a self-hosted compiler and a Python-based bytecode VM.
+syntax. Version 1.0 includes a self-hosted compiler and a Python-based bytecode VM. Vibe coded for mainly personal uses. Use this with caution.
 
 ## Documentation
 
