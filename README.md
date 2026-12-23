@@ -443,3 +443,7 @@ and `~` for numeric three-part versions. Sync creates a new directory with one
 subdirectory per package and an `amini-lock.json` recording selected versions.
 The registry is read-only over HTTP. Publishing to a hosted service remains a
 separate step.
+
+## License
+
+Licensed under the [MIT License](LICENSE).
