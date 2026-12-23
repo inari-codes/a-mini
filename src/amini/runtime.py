@@ -251,6 +251,8 @@ class Runtime:
             capabilities if capabilities is not None else host.default_capabilities()
         )
         self._import_stack = _import_stack
+        self.source_path = _import_stack[-1] if _import_stack else None
+        self.source_text = None
         self._budget = _budget or _ExecutionBudget(
             max_steps,
             max_call_depth,
@@ -295,6 +297,7 @@ class Runtime:
         self._budget.call_depth = value
 
     def prepare_source(self, source: str) -> Program:
+        self.source_text = source
         try:
             source_size = len(source.encode("utf-8"))
         except UnicodeEncodeError as error:
@@ -314,10 +317,32 @@ class Runtime:
             )
         from .parser import parse_program
 
-        return parse_program(source)
+        try:
+            return parse_program(source)
+        except Exception as error:
+            if (
+                self.source_path
+                and hasattr(error, "line")
+                and not getattr(error, "filename", None)
+            ):
+                error.filename, error.source = self.source_path, source
+            raise
 
     def execute_source(self, source: str) -> None:
-        self.execute(self.prepare_source(source))
+        self.source_text = source
+        try:
+            self.execute(self.prepare_source(source))
+        except MiniRuntimeError as error:
+            error.attach_source(self.source_path, source if self.source_path else None)
+            raise
+        except Exception as error:
+            if (
+                self.source_path
+                and hasattr(error, "line")
+                and not getattr(error, "filename", None)
+            ):
+                error.filename, error.source = self.source_path, source
+            raise
 
     def execute(self, program: Program) -> None:
         try:
@@ -1593,6 +1618,10 @@ class Runtime:
                 result = signal.value
             else:
                 result = None
+        except MiniRuntimeError as error:
+            error.attach_source(target.source_path, target.source_text if target.source_path else None)
+            error.add_frame(function.name, expression.location, self.source_path)
+            raise
         finally:
             target.scopes = previous_scopes
             target.call_depth -= 1

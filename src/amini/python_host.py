@@ -10,6 +10,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 from .capabilities import Capabilities
 from .host import HostServices
+from .module_paths import package_path
 
 
 class _PythonTextFile:
@@ -65,7 +66,7 @@ class PythonHostServices(HostServices):
             raise PermissionError(
                 "Imports require running from a file or setting module_path"
             )
-        resolved = capabilities.resolve_path(path, base_path, "read")
+        resolved = capabilities.resolve_path(package_path(path, base_path), base_path, "read")
         with resolved.open("rb") as module_file:
             contents = module_file.read(max_bytes + 1)
         if len(contents) > max_bytes:

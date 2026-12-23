@@ -159,7 +159,7 @@ class Parser:
             self.expect_word("to")
             target = self.expect(TokenKind.IDENTIFIER, "Expected a word after 'to'")
             name = alias.value
-            reserved = {"alias", "say", "set", "if", "else", "end", "while", "function",
+            reserved = {"alias", "say", "set", "if", "else", "end", "while", "for", "each", "in", "function",
                         "async", "return", "import", "try", "catch", "throw", "with",
                         "await", "spawn", "true", "false", "null"}
             if (name.lower() in reserved or name in self.aliases
@@ -210,6 +210,9 @@ class Parser:
 
         if word == "while":
             return self.parse_while_statement()
+
+        if word == "for":
+            return self.parse_for_each_statement()
 
         if word == "function":
             return self.parse_function_definition()
@@ -300,6 +303,49 @@ class Parser:
             location=SourceLocation(token.line, token.column),
             condition=condition,
             body=tuple(body),
+        )
+
+    def parse_for_each_statement(self):
+        token = self.expect_word("for")
+        self.expect_word("each")
+        name = self.expect(TokenKind.IDENTIFIER, "Expected a loop variable").value
+        self.expect_word("in")
+        collection = self.parse_expression()
+        self.expect(TokenKind.NEWLINE, "Expected a new line after for each collection")
+        body = self.parse_block(("end",))
+        self.expect_word("end")
+        loc = SourceLocation(token.line, token.column)
+        # These names cannot be written in source. Evaluate the collection once.
+        items = f"\x00items{self.position}"
+        index = f"\x00index{self.position}"
+        items_ref = NameExpression(loc, items)
+        index_ref = NameExpression(loc, index)
+        condition = BinaryExpression(
+            loc,
+            index_ref,
+            BinaryOperator.LESS,
+            CallExpression(loc, "length", (items_ref,)),
+        )
+        loop_body = (
+            AssignmentStatement(loc, name, IndexExpression(loc, items_ref, index_ref)),
+            *body,
+            AssignmentStatement(
+                loc,
+                index,
+                BinaryExpression(
+                    loc, index_ref, BinaryOperator.ADD, NumberLiteral(loc, 1)
+                ),
+            ),
+        )
+        return IfStatement(
+            loc,
+            BooleanLiteral(loc, True),
+            (
+                AssignmentStatement(loc, items, collection),
+                AssignmentStatement(loc, index, NumberLiteral(loc, 0)),
+                WhileStatement(loc, condition, loop_body),
+            ),
+            None,
         )
 
     def parse_function_definition(

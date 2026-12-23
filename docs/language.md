@@ -79,6 +79,19 @@ end
 Conditions must be booleans. A `while` loop checks its condition before each
 iteration.
 
+Use `for each` to visit the elements of a list or the characters of a string.
+The collection expression is evaluated once. An empty collection skips the body.
+
+```mini
+for each name in ["Ada", "Lin"]
+    say "Hello, " + name
+end
+
+for each letter in "abc"
+    say letter
+end
+```
+
 ## Functions
 
 Define a function with `function`, parameter names and a body. Use `return`
@@ -111,7 +124,9 @@ say first(["Ada", "Lin"])
 Type parameters are inferred from arguments. Repeated uses of a type parameter
 must agree. Empty collections may provide insufficient information for
 inference. Run `amini --type-check program.mini` for an additional static
-check. Imported functions and dynamic values may be treated as `Any`.
+check. The desktop checker reads imported function signatures when a file
+location is available. It can infer simple unannotated return values and
+collection element types. Values it cannot determine remain `Any`.
 
 ## Modules
 
@@ -133,6 +148,18 @@ end
 Desktop imports resolve relative to the importing file and require read access.
 Circular imports are rejected. Android imports resolve to compiled assets.
 See [Android](../android/README.md).
+
+Desktop projects can also import installed packages using `pkg:`:
+
+```mini
+import "pkg:math" as math
+say math.twice(21)
+```
+
+This loads `vendor/math/main.mini` relative to the project. Use
+`pkg:math/helpers.mini` to select another file. Imports made inside a package
+can refer to sibling packages in the same `vendor` directory. Android hosts
+currently need their own asset mapping for `pkg:` imports.
 
 ## Errors
 

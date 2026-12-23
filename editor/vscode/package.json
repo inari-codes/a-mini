@@ -1,0 +1,24 @@
+{
+  "name": "amini-language",
+  "displayName": "A Mini",
+  "description": "Syntax highlighting and completions for A Mini",
+  "version": "1.0.0",
+  "publisher": "amini",
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["Programming Languages"],
+  "main": "./extension.js",
+  "activationEvents": ["onLanguage:amini"],
+  "contributes": {
+    "languages": [{
+      "id": "amini",
+      "aliases": ["A Mini"],
+      "extensions": [".mini"],
+      "configuration": "./language-configuration.json"
+    }],
+    "grammars": [{
+      "language": "amini",
+      "scopeName": "source.amini",
+      "path": "./syntaxes/amini.tmLanguage.json"
+    }]
+  }
+}

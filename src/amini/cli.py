@@ -21,7 +21,7 @@ from .capabilities import (
     DEFAULT_NETWORK_TIMEOUT_SECONDS,
     Capabilities,
 )
-from .errors import MiniRuntimeError
+from .errors import MiniRuntimeError, format_diagnostic
 from .lexer import LexerError
 from .parser import ParserError, parse_program
 from .runtime import (
@@ -66,6 +66,10 @@ def main(argv=None) -> int:
     )
     parser.add_argument(
         "--type-check", action="store_true", help="Run optional static type analysis"
+    )
+    parser.add_argument("--format", action="store_true", help="Print formatted source")
+    parser.add_argument(
+        "--write", action="store_true", help="Write formatted source to the input file"
     )
     parser.add_argument(
         "--tokens", action="store_true", help="Print source tokens and locations"
@@ -183,15 +187,20 @@ def main(argv=None) -> int:
     args = parser.parse_args(arguments)
 
     source_modes = [
-        args.check, args.type_check, args.tokens, args.ast, args.compile_output is not None
+        args.check,
+        args.type_check,
+        args.tokens,
+        args.ast,
+        args.format,
+        args.compile_output is not None,
     ]
+    if args.write and not args.format:
+        parser.error("--write requires --format")
     if sum(source_modes) > 1 or (args.run_bytecode and any(source_modes)):
-        parser.error(
-            "choose only one source inspection, compilation, or bytecode mode"
-        )
+        parser.error("choose only one source inspection, compilation, or bytecode mode")
     if args.disassemble and args.trace:
         parser.error("--disassemble and --trace cannot be combined")
-    if (args.check or args.type_check or args.tokens or args.ast) and (
+    if (args.check or args.type_check or args.tokens or args.ast or args.format) and (
         args.disassemble or args.trace
     ):
         parser.error(
@@ -199,9 +208,7 @@ def main(argv=None) -> int:
         )
     if args.compile_output and (args.disassemble or args.trace):
         parser.error("--compile cannot be combined with --disassemble or --trace")
-    if args.async_mode and (
-        any(source_modes) or args.disassemble or args.trace
-    ):
+    if args.async_mode and (any(source_modes) or args.disassemble or args.trace):
         parser.error("async mode cannot be combined with bytecode tooling")
     if (
         args.no_optimize
@@ -227,6 +234,7 @@ def main(argv=None) -> int:
             or args.type_check
             or args.tokens
             or args.ast
+            or args.format
             or args.compile_output
             or args.disassemble
             or args.trace
@@ -239,10 +247,19 @@ def main(argv=None) -> int:
                     f"Source file exceeds {args.max_source_bytes} byte limit"
                 )
             source = source_bytes.decode("utf-8")
+            if args.format:
+                from .formatter import format_source
+
+                formatted = format_source(source)
+                if args.write:
+                    file_path.write_text(formatted, encoding="utf-8")
+                else:
+                    sys.stdout.write(formatted)
+                return 0
             if args.type_check:
                 from .type_checker import check_source
 
-                diagnostics = check_source(source)
+                diagnostics = check_source(source, base_path=file_path.parent)
                 for diagnostic in diagnostics:
                     print(f"{file_path}: {diagnostic}", file=sys.stderr)
                 return int(bool(diagnostics))
@@ -288,6 +305,9 @@ def main(argv=None) -> int:
                 base_path=file_path.parent,
                 capabilities=capabilities,
             )
+            runtime.source_path = file_path
+            if not args.run_bytecode:
+                runtime.source_text = source
             BytecodeVM(
                 bytecode,
                 runtime=runtime,
@@ -341,6 +361,7 @@ def main(argv=None) -> int:
                     max_async_tasks=args.max_async_tasks,
                     max_async_wait_seconds=args.max_async_wait_seconds,
                 )
+                runtime.source_path = file_path
                 asyncio.run(execute_bytecode_async(bytecode, runtime=runtime))
             else:
                 runtime = Runtime(
@@ -358,6 +379,7 @@ def main(argv=None) -> int:
                     max_total_string_bytes=args.max_total_string_bytes,
                     max_output_bytes=args.max_output_bytes,
                 )
+                runtime.source_path = file_path
                 BytecodeVM(
                     bytecode,
                     runtime=runtime,
@@ -377,7 +399,13 @@ def main(argv=None) -> int:
         print(f"amini: {error}", file=sys.stderr)
         return 1
     except (LexerError, ParserError, MiniRuntimeError, TypeError, ValueError) as error:
-        print(f"amini: {error}", file=sys.stderr)
+        if hasattr(error, "location") or hasattr(error, "line"):
+            print(
+                format_diagnostic(error, file_path, locals().get("source")),
+                file=sys.stderr,
+            )
+        else:
+            print(f"amini: {error}", file=sys.stderr)
         return 1
 
     return 0

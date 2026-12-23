@@ -1,0 +1,41 @@
+{
+  "name": "A Mini",
+  "scopeName": "source.amini",
+  "patterns": [
+    {
+      "name": "comment.line.number-sign.amini",
+      "match": "#.*$"
+    },
+    {
+      "name": "string.quoted.double.amini",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        {
+          "name": "constant.character.escape.amini",
+          "match": "\\\\."
+        }
+      ]
+    },
+    {
+      "name": "constant.numeric.amini",
+      "match": "\\b\\d+(?:\\.\\d+)?\\b"
+    },
+    {
+      "name": "constant.language.amini",
+      "match": "\\b(?:true|false|null)\\b"
+    },
+    {
+      "name": "keyword.control.amini",
+      "match": "(?i)\\b(?:alias|say|print|show|set|let|to|be|if|else|otherwise|end|finish|while|for|each|in|function|define|async|return|import|as|try|catch|throw|with|await|spawn)\\b"
+    },
+    {
+      "name": "keyword.operator.amini",
+      "match": "(?i)\\b(?:is|not|equal|less|greater|more|than|and|or)\\b"
+    },
+    {
+      "name": "entity.name.function.amini",
+      "match": "\\b[A-Za-z_][A-Za-z_0-9]*(?=\\s*\\()"
+    }
+  ]
+}

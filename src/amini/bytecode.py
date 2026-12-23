@@ -1065,7 +1065,9 @@ class BytecodeVM:
                             if isinstance(target, _CompiledModule):
                                 function_id = prepared[2]
                                 self.stack.append(
-                                    target.vm._call_user(name, call_args, location, function_id)
+                                    target.vm._call_user(
+                                        name, call_args, location, function_id, self.runtime.source_path
+                                    )
                                 )
                             else:
                                 function = prepared[2]
@@ -1166,7 +1168,7 @@ class BytecodeVM:
                 raise MiniRuntimeError(
                     f"Async function '{name}' requires run_async()", location
                 )
-            return target.vm._call_user(name, arguments, location, function_id)
+            return target.vm._call_user(name, arguments, location, function_id, self.runtime.source_path)
         function = target.functions.get(name)
         if function is None:
             raise MiniRuntimeError(f"Undefined function '{name}'", location)
@@ -1218,7 +1220,7 @@ class BytecodeVM:
                 if not suppress_errors:
                     raise MiniRuntimeError(str(error), location) from error
 
-    def _call_user(self, name, arguments, location, function_id=None):
+    def _call_user(self, name, arguments, location, function_id=None, caller_path=None):
         if function_id is None:
             function_id = self.active_functions.get(name)
         function = self.functions.get(function_id) if function_id is not None else None
@@ -1278,6 +1280,10 @@ class BytecodeVM:
                 result = signal.value
             else:
                 result = None
+        except MiniRuntimeError as error:
+            error.attach_source(self.runtime.source_path, self.runtime.source_text)
+            error.add_frame(name, location, caller_path or self.runtime.source_path)
+            raise
         finally:
             self.runtime.call_depth -= 1
             self.runtime.scopes = previous_scopes
@@ -1654,7 +1660,7 @@ class AsyncBytecodeVM(BytecodeVM):
                                         )
                                     else:
                                         value = module.vm._call_user(
-                                            name, call_args, location, function_id
+                                            name, call_args, location, function_id, runtime.source_path
                                         )
                                     self.stack.append(value)
                                     continue
@@ -1679,7 +1685,7 @@ class AsyncBytecodeVM(BytecodeVM):
                                         )
                                     else:
                                         value = module.vm._call_user(
-                                            name, call_args, location, function_id
+                                            name, call_args, location, function_id, runtime.source_path
                                         )
                                     self.stack.append(value)
                                     continue
@@ -1843,6 +1849,7 @@ class AsyncBytecodeVM(BytecodeVM):
             _async_call_depth=call_runtime.async_call_depth + 1,
         )
         child_runtime.variables = runtime.variables
+        child_runtime.source_text = runtime.source_text
         child_runtime.functions = runtime.functions
         child_runtime.modules = runtime.modules
         child_runtime.scopes = [dict(zip(parameters, arguments, strict=True))]
@@ -1868,6 +1875,10 @@ class AsyncBytecodeVM(BytecodeVM):
                 result = None
         except RecursionError as error:
             raise MiniRuntimeError("Runtime recursion limit reached", location) from error
+        except MiniRuntimeError as error:
+            error.attach_source(runtime.source_path, runtime.source_text)
+            error.add_frame(name, location, call_runtime.source_path)
+            raise
         return_type = _type_from_data(function.get("return_type"))
         function_location = SourceLocation(*function.get("location", [location.line, location.column]))
         if return_type is not None and not runtime.matches_type(
@@ -1919,6 +1930,7 @@ def _import_compiled_module(runtime, statement, *, trace=None):
         _budget=runtime._budget,
         _import_stack=(*runtime._import_stack, identity),
     )
+    module_runtime.source_text = source
     program = module_runtime.prepare_source(source)
     bytecode = compile_program(program)
     vm = BytecodeVM(bytecode, runtime=module_runtime, trace=trace)
@@ -1949,6 +1961,7 @@ async def _import_compiled_module_async(runtime, statement, *, trace=None):
         _all_tasks=runtime.all_tasks,
         _handled_tasks=runtime.handled_tasks,
     )
+    module_runtime.source_text = source
     program = module_runtime.prepare_source(source)
     bytecode = compile_program(program)
     vm = AsyncBytecodeVM(bytecode, runtime=module_runtime, trace=trace)

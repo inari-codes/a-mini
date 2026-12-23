@@ -15,6 +15,26 @@ amini --trace examples/loops.mini
 `--tokens` and `--ast` show the lexer and parser output. `--trace` runs the
 bytecode with instruction tracing.
 
+## Formatting and editing
+
+```bash
+amini --format program.mini
+amini --format --write program.mini
+```
+
+The formatter validates the program and normalizes block indentation while
+preserving comments and expression spelling. The first command prints the
+result. The second writes it back to the file.
+
+The [VS Code extension](../editor/vscode) provides highlighting and completion
+for keywords, built-ins and declarations in the current file. Open
+`editor/vscode` in VS Code and press F5 to launch an Extension Development Host.
+Open a `.mini` file in that window to try it.
+
+CLI errors include the source filename, location and an excerpt when source is
+available. Runtime errors also show A Mini function calls. Bytecode without
+its original source cannot show an excerpt.
+
 ## Portable bytecode
 
 Compile source to an `.amb` JSON document and run it with the VM.
@@ -89,3 +109,11 @@ The resolver supports exact versions, comparison operators, `^` and `~`.
 Indexes can be local files or HTTP(S) URLs. Relative archive locations resolve
 from the index location. Sync writes an `amini-lock.json` file in the new
 destination.
+
+For package imports, install into a directory named `vendor` beside the
+application. Package archives should include a `main.mini` at their root,
+or callers can specify a file with `pkg:name/path.mini`.
+
+```bash
+aminipkg install demo.ampkg vendor/demo
+```

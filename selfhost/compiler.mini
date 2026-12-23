@@ -664,6 +664,40 @@ function function_definition(s, token, is_async)
     write_instruction(s, "DEFINE_FUNCTION", [name, id], token)
 end
 
+function for_each_statement(s, token)
+    take(s)
+    expect(s, "each")
+    set name to identifier(s)
+    expect(s, "in")
+    set suffix to to_string(s["pos"])
+    set items to "@items" + suffix
+    set index to "@index" + suffix
+    parse_expression(s)
+    write_instruction(s, "STORE", [items], token)
+    write_instruction(s, "CONST", [0], token)
+    write_instruction(s, "STORE", [index], token)
+    newline(s)
+    set start to s["pc"]
+    write_instruction(s, "TICK", [], token)
+    write_instruction(s, "LOAD", [index], token)
+    write_instruction(s, "LOAD", [items], token)
+    write_instruction(s, "CALL", ["length", 1], token)
+    write_instruction(s, "BINARY", ["LESS"], token)
+    set branch to write_instruction(s, "JUMP_FALSE", [0], token)
+    write_instruction(s, "LOAD", [items], token)
+    write_instruction(s, "LOAD", [index], token)
+    write_instruction(s, "GET", [], token)
+    write_instruction(s, "STORE", [name], token)
+    block(s, ["end"])
+    take(s)
+    write_instruction(s, "LOAD", [index], token)
+    write_instruction(s, "CONST", [1], token)
+    write_instruction(s, "BINARY", ["ADD"], token)
+    write_instruction(s, "STORE", [index], token)
+    write_instruction(s, "JUMP", [start], token)
+    patch(s, branch, s["pc"])
+end
+
 function statement(s)
     set token to current(s)
     set word to ""
@@ -683,6 +717,10 @@ function statement(s)
         return
     end
     write_instruction(s, "TICK", [], token)
+    if word is equal to "for"
+        for_each_statement(s, token)
+        return
+    end
     if word is equal to "say"
         take(s)
         parse_expression(s)

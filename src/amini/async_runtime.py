@@ -102,8 +102,21 @@ class AsyncRuntime(Runtime):
         self.async_expression_depth = 0
 
     async def execute_source_async(self, source):
-        program = self.prepare_source(source)
-        await self.execute_block_async(program.statements)
+        self.source_text = source
+        try:
+            program = self.prepare_source(source)
+            await self.execute_block_async(program.statements)
+        except MiniRuntimeError as error:
+            error.attach_source(self.source_path, source if self.source_path else None)
+            raise
+        except Exception as error:
+            if (
+                self.source_path
+                and hasattr(error, "line")
+                and not getattr(error, "filename", None)
+            ):
+                error.filename, error.source = self.source_path, source
+            raise
 
     async def join_tasks(self):
         processed = set()
@@ -446,6 +459,8 @@ class AsyncRuntime(Runtime):
         child.variables = target.variables
         child.functions = target.functions
         child.modules = target.modules
+        child.source_path = target.source_path
+        child.source_text = target.source_text
         child.scopes = [
             {p.name: v for p, v in zip(function.parameters, arguments, strict=True)}
         ]
@@ -453,6 +468,12 @@ class AsyncRuntime(Runtime):
             await child.execute_block_async(function.body)
         except _ReturnSignal as signal:
             result = signal.value
+        except MiniRuntimeError as error:
+            error.attach_source(
+                target.source_path, target.source_text if target.source_path else None
+            )
+            error.add_frame(function.name, expression.location, self.source_path)
+            raise
         else:
             result = None
         if function.return_type is not None and not target.matches_type(

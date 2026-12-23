@@ -1,12 +1,15 @@
 """Optional static analysis for A Mini source programs.
 
-Unknown values and imported functions remain Any. Runtime checks still apply.
+Unknown values remain Any. Runtime checks still apply.
 """
 
 from dataclasses import dataclass
+from pathlib import Path
 
 from . import ast_nodes as ast
-from .parser import parse_program
+from .lexer import LexerError
+from .module_paths import package_path
+from .parser import ParserError, parse_program
 from .runtime import STANDARD_LIBRARY_BUILTINS
 
 
@@ -116,7 +119,7 @@ SIGNATURES = {
     "get": ((MAP, ANY, ANY), ANY),
     "append": ((LIST, ANY), LIST),
     "extend": ((LIST, LIST), LIST),
-    "remove": ((LIST, ANY), LIST),
+    "remove": ((ANY, ANY), ANY),
     "sort": ((LIST,), LIST),
     "reverse": ((LIST,), LIST),
     "unique": ((LIST,), LIST),
@@ -124,12 +127,16 @@ SIGNATURES = {
 
 
 class TypeChecker:
-    def __init__(self):
+    def __init__(self, base_path=None):
         self.diagnostics = []
         self.functions = {}
         self.parameters = set()
         self.return_type = None
         self.in_function = False
+        self.base_path = Path(base_path) if base_path is not None else None
+        self.modules = {}
+        self.module_checkers = {}
+        self.inferring = set()
 
     def error(self, node, message):
         self.diagnostics.append(TypeDiagnostic(message, node.location))
@@ -243,8 +250,20 @@ class TypeChecker:
             elif isinstance(s, ast.WithStatement):
                 self.expression(s.resource, scope)
                 self.block(s.body, {**scope, s.name: ANY})
-            elif isinstance(s, ast.ImportStatement):
-                pass
+            elif isinstance(s, ast.ImportStatement) and self.base_path is not None:
+                try:
+                    path = self.base_path / package_path(s.path, self.base_path)
+                    program = parse_program(path.read_text(encoding="utf-8"))
+                    self.modules[s.alias] = {
+                        f.name: f
+                        for f in program.statements
+                        if isinstance(f, ast.FunctionDefinitionStatement)
+                    }
+                    checker = TypeChecker(path.parent)
+                    checker.functions = self.modules[s.alias]
+                    self.module_checkers[s.alias] = checker
+                except (OSError, ValueError, LexerError, ParserError) as error:
+                    self.error(s, f"Cannot inspect import '{s.path}': {error}")
         return returns
 
     def name(self, node, name, scope):
@@ -329,10 +348,11 @@ class TypeChecker:
             return ANY
         if isinstance(e, ast.CallExpression):
             args = [self.expression(a, scope) for a in e.arguments]
-            if e.module_name:
-                return ANY
-            if e.name in self.functions:
-                fn = self.functions[e.name]
+            functions = (
+                self.modules.get(e.module_name, {}) if e.module_name else self.functions
+            )
+            if e.name in functions:
+                fn = functions[e.name]
                 if len(args) != len(fn.parameters):
                     self.error(e, f"{e.name} expects {len(fn.parameters)} argument(s)")
                 bindings = {}
@@ -363,7 +383,14 @@ class TypeChecker:
                         t.name, typ(t.name, *(substitute(a) for a in t.arguments))
                     )
 
-                return substitute(fn.return_type or ANY)
+                if fn.return_type:
+                    return substitute(fn.return_type)
+                checker = self.module_checkers[e.module_name] if e.module_name else self
+                return checker.infer_return(fn, args, {} if e.module_name else scope)
+            if e.module_name:
+                if e.module_name in self.modules:
+                    self.error(e, f"Unknown function '{e.module_name}.{e.name}'")
+                return ANY
             if e.name not in STANDARD_LIBRARY_BUILTINS:
                 self.error(e, f"Unknown function '{e.name}'")
                 return ANY
@@ -379,6 +406,28 @@ class TypeChecker:
                     self.error(e, f"Wrong number of arguments for {e.name}")
                 for want, actual in zip(expected, args):
                     self.require(e, want, actual)
+                if e.name in ("keys", "values") and args and args[0].name == "Map":
+                    return typ("List", args[0].arguments[0 if e.name == "keys" else 1])
+                if e.name == "get" and len(args) >= 2 and args[0].name == "Map":
+                    key, value = args[0].arguments
+                    self.require(e, key, args[1])
+                    return join(value, args[2]) if len(args) > 2 else value
+                if e.name == "remove" and len(args) >= 2:
+                    if args[0].name == "List":
+                        self.require(e, INT, args[1])
+                    elif args[0].name == "Map":
+                        self.require(e, args[0].arguments[0], args[1])
+                    elif args[0] != ANY:
+                        self.error(e, "remove expects a list or map")
+                    return args[0]
+                if e.name == "append" and len(args) >= 2 and args[0].name == "List":
+                    return typ("List", join(args[0].arguments[0], args[1]))
+                if (
+                    e.name == "extend"
+                    and len(args) >= 2
+                    and all(a.name == "List" for a in args[:2])
+                ):
+                    return typ("List", join(args[0].arguments[0], args[1].arguments[0]))
                 if (
                     e.name
                     in ("append", "extend", "remove", "sort", "reverse", "unique")
@@ -400,7 +449,42 @@ class TypeChecker:
             result = join(result, item)
         return result
 
+    def infer_return(self, fn, args, scope):
+        if fn.name in self.inferring:
+            return ANY
+        self.inferring.add(fn.name)
+        diagnostic_count = len(self.diagnostics)
+        local = dict(scope)
+        for parameter, actual in zip(fn.parameters, args):
+            local[parameter.name] = actual
 
-def check_source(source):
+        def returns(statements):
+            result = []
+            for statement in statements:
+                if isinstance(statement, ast.ReturnStatement):
+                    result.append(
+                        VOID
+                        if statement.value is None
+                        else self.expression(statement.value, local)
+                    )
+                elif (
+                    isinstance(statement, ast.AssignmentStatement)
+                    and statement.index is None
+                ):
+                    local[statement.name] = self.expression(statement.value, local)
+                elif isinstance(statement, ast.IfStatement):
+                    result.extend(returns(statement.then_branch))
+                    result.extend(returns(statement.else_branch or ()))
+            return result
+
+        try:
+            values = returns(fn.body)
+            return self.combine(values) if values else VOID
+        finally:
+            del self.diagnostics[diagnostic_count:]
+            self.inferring.remove(fn.name)
+
+
+def check_source(source, *, base_path=None):
     """Return source-located diagnostics without executing the program."""
-    return TypeChecker().check(parse_program(source))
+    return TypeChecker(base_path).check(parse_program(source))
