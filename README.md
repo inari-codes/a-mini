@@ -3,6 +3,12 @@
 A Mini is an English-oriented programming language with readable, line-oriented
 syntax. Version 1.0 includes a self-hosted compiler and a Python-based bytecode VM.
 
+## Android and JVM embedding
+
+Run A Mini programs in Android apps with the Kotlin VM and native view adapter.
+See the [Android integration guide](android/README.md) for build-time compilation
+and app setup.
+
 ## Install
 
 Python 3.14 or newer is required. From a source checkout, install with

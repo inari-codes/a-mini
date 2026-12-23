@@ -1,0 +1,15 @@
+set window to gui_window("A Mini on Android", 360, 480)
+gui_widget(window, {"id": 1, "kind": "label", "text": "Hello from A Mini"})
+gui_widget(window, {"id": 2, "kind": "button", "text": "Say hello"})
+set running to true
+while running
+    set event to gui_next_event(window)
+    if event["type"] is equal to "close"
+        set running to false
+    else
+        if event["type"] is equal to "widget" and event["id"] is equal to 2
+            gui_action(window, "value", {"id": 1, "value": "Hello, Android!"})
+        end
+    end
+end
+gui_close(window)
