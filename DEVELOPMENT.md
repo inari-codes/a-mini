@@ -235,25 +235,86 @@ When working through bb:
 
 #### T3 Code (t3.codes)
 
-T3 Code is an agent manager built for your computers, your agents and your
+T3 Code is an agent manager for your computers, your agents and your
 subscriptions. It works with every coding agent (Claude Code, Codex CLI,
 OpenCode, Grok Build, Muse Code, Antigravity and more) and lets you use all
-your agents and all your computers together from one inbox.
+your agents across all your computers from one inbox. The desktop app is also
+reachable by running `t3` in a terminal.
 
-Key capabilities:
-- **Bring your own subscription:** connect your own accounts for each agent.
-- **Multi-device:** your phone, Linux box and Mac mini can all run agents in
-  one shared thread.
-- **Mobile-first:** iOS and Android apps with lock-screen live activities and
-  a real terminal in your pocket.
-- **Review before shipping:** read every line before it ships.
-- **Open source:** MIT licensed, on GitHub at github.com/pingdotgg/t3code.
+Typical workflow, based on the [T3 Code getting started
+guide](https://t3code.org/guides/getting-started):
 
-When working through T3 Code:
-- Talk to the agent, not the laptop — the app routes messages to the right
-  agent on the right machine.
-- Read every line before it ships.
-- Use the mobile app to monitor threads and approve decisions from anywhere.
+1. **Open T3 Code and find your agents.** Open the desktop app or run `t3` in
+   a terminal. A new install starts on the Welcome page, which lists the
+   agents T3 Code found on this computer. Click **Add more agents** to see
+   every supported agent.
+
+2. **Sign in to the agent.** Click **Sign in** next to the agent. T3 Code opens
+   a terminal with the login command already typed (for example
+   `claude auth login` or `codex login`). Press Enter and finish logging in in
+   the browser window it opens. You can also run the login command yourself in
+   any terminal on the same machine. Done when the agent no longer says "Not
+   authenticated".
+
+3. **Check the agent in Settings → Providers.** Click the gear icon at the
+   bottom-left of the sidebar, then **Providers**. If an agent says **Not
+   found** but works in your terminal, paste its full path (from `which
+   claude` or `which codex`) into **Binary path**. Make sure the agent’s toggle
+   is on. Done when the agent’s card says **Authenticated**.
+
+4. **Add your project.** On the home screen, click **Add project** and choose
+   **Local folder**. Type the folder path (or drag a folder onto the sidebar,
+   or run `t3 app` inside the repo). Done when the screen asks "What should we
+   build in *your-project*?"
+
+5. **Know the new-thread screen.** Everything for a new task is on one screen:
+   where the agent works, which agent and model run the task, and what the
+   agent may do without asking.
+
+6. **Choose "New worktree" when the agent will change code.** Click **Current
+   checkout** under the message box and choose **New worktree**. Use **Current
+   checkout** only when the task only reads code or you want edits in your
+   working copy. **New worktree** gives the agent its own branch and folder,
+   which is safer when several agents run at once.
+
+7. **Switch to Supervised mode.** New threads start in **Full access** (no
+   approval prompts). For your first runs, click the mode label and pick the
+   lock icon (**Supervised**), which asks before commands and file changes.
+   Shortcut: `mod+shift+a` (`Cmd` on macOS, `Ctrl` on Windows/Linux). Make it
+   the default in Settings → Threads → New threads.
+
+8. **Send a read-only task first.** Type something like:
+
+   ```
+   Read this repository and explain what it does, how it's structured,
+   and how to run the tests. Don't change any files.
+   ```
+
+   Done when you get an answer and no files changed.
+
+9. **Ask for a change and approve it.** Start another thread (**New worktree**,
+   **Supervised**) and ask for a small change. In Supervised mode the agent
+   stops before editing a file and before running a command; click **Approve**
+   or **Decline** (with a reason) in the sidebar.
+
+10. **Review the diff, commit, open a PR.** When the agent finishes, click
+    **Open diff** to review the changes, then **Commit**. T3 Code writes the
+    commit message and commits to the thread’s branch. After the commit, use
+    the Git actions to push and open a pull request. T3 Code needs GitHub CLI
+    (`gh auth login`), `GH_TOKEN`, or a token in Settings → Source control to
+    create pull requests on GitHub.
+
+Common problems:
+- Message box says "Enable a provider in Settings to send a message": no agent
+  is ready. Do Steps 2–3.
+- Agent shows **Not found**: set **Binary path** in Settings → Providers.
+- Agent shows **Not authenticated**: run its login command on the machine
+  running T3 Code.
+- Worktrees filling your disk: Settings → Worktrees → turn on automatic
+  cleanup.
+- Agents stop when the laptop sleeps: the server runs on that machine; keep it
+  awake, or run T3 Code on an always-on machine.
+
 
 
 
