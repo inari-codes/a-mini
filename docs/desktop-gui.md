@@ -56,12 +56,29 @@ gui_close(window)
 
 Available kinds include `label`, `button`, `input`, `checkbox`, `frame`,
 `labelframe`, `notebook`, `combobox`, `spinbox`, `scale`, `progress`, `text`,
-`listbox`, `tree`, `separator`, `scrollbar`, `canvas` and `menu`.
+`listbox`, `tree`, `separator`, `scrollbar`, `canvas`, `menu`, `message`,
+`optionmenu`, `menubutton`, `panedwindow`, `radio`, `toplevel` and the classic
+`tk_*` variants (`tk_button`, `tk_label`, `tk_entry`, `tk_checkbutton`,
+`tk_radiobutton`, `tk_frame`, `tk_labelframe`, `tk_panedwindow`,
+`tk_scale`, `tk_spinbox`).
+
+Classic `tk_*` widgets are painted with the active ttk theme's background and
+foreground colors when no explicit `bg`/`fg` is supplied, so they blend into
+light and dark themes. Mousewheel scrolling is unified across Linux
+(`<Button-4>`/`<Button-5>`), Windows (`<MouseWheel>`, delta / 120) and macOS
+(`<MouseWheel>`, raw delta) on scrollable controls (`text`, `listbox`,
+`canvas`, `tree`).
 
 A `parent` ID places a widget inside a frame, label frame or notebook.
 Notebook children become tabs. Lists, comboboxes and menus take an `items`
-list. Trees also accept `columns` and rows in `items`. A scrollbar names its
-`target` ID. Checkbox specs can include `checked`.
+list. Trees also accept `columns` and rows in `items`. Trees and listboxes emit
+a selection event and a double-click/activate event (`value` holds the
+selection). A scrollbar names its `target` ID. Checkbox specs can include
+`checked`.
+
+`menubutton`, `menu` and `optionmenu` specs accept `items`; reusing the same
+widget ID replaces the item list in place. `scale`, `tk_scale`, `progress` and
+`labeledscale` accept `min`/`max`; reusing the ID refreshes the range.
 
 Desktop widgets use pack layout by default. Set `layout` to `"grid"` with
 `row`, `column`, optional spans and `sticky` for a grid. Configure container
@@ -79,16 +96,27 @@ Enter; multiline text sends one on Ctrl+Enter.
 | --- | --- |
 | `get` | `id`; read the control's current value or selection. |
 | `value` | `id` and `value`; update a control. |
-| `items` | `id` and `items`; replace list, tree or combobox contents. |
+| `items` | `id` and `items`; replace list, tree, combobox, menu, menubutton or optionmenu contents. |
 | `select` | `id` and `value`; select a tab or list/tree entry. |
 | `focus`, `enabled`, `destroy` | `id`; enable also takes a boolean `value`. |
+| `show`, `hide` | `id`; show or hide a `toplevel` window. |
+| `modal` | `id` and boolean `value`; grab/release input focus on a `toplevel`. |
 | `title`, `geometry` | Set window `text` or desktop geometry `value`. |
+| `close` | Destroy the root window (use after a `"close"` event to exit). |
 | `theme` | List desktop themes; optionally set `name`. |
 | `dialog` | `kind`, `title` and `message`. Desktop kinds include info, error, confirm, input, open and save. |
 | `after`, `cancel` | Schedule with `id` and nonnegative `milliseconds`, or cancel by ID. |
 
 A timer returns a `{"type": "timer", "id": ...}` event. Use
 `gui_text(window, id)` to read text from a widget.
+
+A `toplevel` window is created hidden on close (it emits
+`{"type": "widget", "id": ..., "closed": true}`). Use `gui_action(window,
+"show", {"id": id})` to reveal it, `"hide"` to withdraw it, `"modal"` to make
+it modal, and `gui_close(window)` (or the `close` action) to destroy it. If the
+main window's close button is clicked and the script never calls `gui_close`,
+use `gui_action(window, "close", {})` to destroy the root and let the process
+exit.
 
 ## Drawing
 

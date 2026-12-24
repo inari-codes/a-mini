@@ -62,6 +62,24 @@ def main(argv=None) -> int:
     parser.add_argument("--max-async-tasks", type=int, default=128)
     parser.add_argument("--max-async-wait-seconds", type=float, default=30.0)
     parser.add_argument(
+        "--jit",
+        dest="use_rust",
+        action="store_true",
+        help="Run with the Rust VM backend (Cranelift JIT)",
+    )
+    parser.add_argument(
+        "--rust",
+        dest="use_rust",
+        action="store_true",
+        help="Alias for --jit: run with the Rust VM backend",
+    )
+    parser.add_argument(
+        "--no-jit",
+        dest="no_jit",
+        action="store_true",
+        help="Disable the Cranelift JIT when using the Rust VM backend",
+    )
+    parser.add_argument(
         "--check", action="store_true", help="Parse and validate a source file"
     )
     parser.add_argument(
@@ -217,6 +235,21 @@ def main(argv=None) -> int:
         and args.run_bytecode
     ):
         parser.error("--no-optimize requires --compile, --disassemble, or --trace")
+    if args.use_rust and (
+        args.check
+        or args.type_check
+        or args.tokens
+        or args.ast
+        or args.format
+        or args.compile_output is not None
+        or args.disassemble
+        or args.trace
+    ):
+        parser.error("the Rust backend cannot be combined with bytecode tooling")
+    if args.use_rust and args.async_mode:
+        parser.error("the Rust backend cannot be combined with async mode")
+    if args.no_jit:
+        args.use_rust = True
 
     try:
         file_path = args.file.resolve()
@@ -313,6 +346,43 @@ def main(argv=None) -> int:
                 runtime=runtime,
                 trace=lambda line: print(line, file=sys.stderr),
             ).run()
+            return 0
+
+        if args.use_rust:
+            from .rust_backend import (
+                RustBackendError,
+                run_bytecode as run_bytecode_via_rust,
+                run_source,
+            )
+
+            try:
+                if args.run_bytecode:
+                    from .bytecode import encode_bytecode
+
+                    result = run_bytecode_via_rust(
+                        encode_bytecode(bytecode),
+                        no_jit=args.no_jit,
+                        max_steps=args.max_steps,
+                    )
+                else:
+                    with file_path.open("rb") as source_file:
+                        source_bytes = source_file.read(args.max_source_bytes + 1)
+                    if len(source_bytes) > args.max_source_bytes:
+                        raise ValueError(
+                            f"Source file exceeds {args.max_source_bytes} byte limit"
+                        )
+                    result = run_source(
+                        source_bytes.decode("utf-8"),
+                        no_jit=args.no_jit,
+                        max_steps=args.max_steps,
+                    )
+            except RustBackendError as error:
+                print(f"amini: {error}", file=sys.stderr)
+                return 1
+            except OSError as error:
+                print(f"amini: {error}", file=sys.stderr)
+                return 1
+            sys.stdout.write(result)
             return 0
 
         capabilities = Capabilities(

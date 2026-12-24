@@ -918,9 +918,18 @@ class Runtime:
                 self.validate_json_value(spec, location)
                 if (
                     spec.get("kind") not in (
+                        # Core themed ttk widgets
                         "label", "button", "input", "checkbox", "frame", "notebook",
                         "combobox", "scale", "progress", "text", "listbox", "tree",
                         "separator", "menu", "canvas", "scrollbar", "spinbox", "labelframe",
+                        # Additional ttk widgets
+                        "radio", "radiobutton", "panedwindow", "sizegrip",
+                        "menubutton", "labeledscale",
+                        # Classic tk widgets
+                        "message", "optionmenu", "toplevel",
+                        "tk_panedwindow", "tk_scale", "tk_spinbox",
+                        "tk_button", "tk_label", "tk_frame", "tk_labelframe",
+                        "tk_entry", "tk_checkbutton", "tk_radiobutton",
                     )
                     or type(spec.get("id")) is not int
                     or spec["id"] < 0

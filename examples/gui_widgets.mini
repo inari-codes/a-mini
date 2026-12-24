@@ -1,0 +1,98 @@
+# Demonstrates the newer desktop GUI widgets: radio, panedwindow,
+# optionmenu, menubutton, menu, toplevel, platform, bind_shortcut and dialogs.
+
+set win to gui_window("Widget Showcase", 700, 520)
+
+# Platform info via gui_action(window, "platform", {})
+gui_widget(win, {"id": 0, "kind": "frame", "text": "", "fill": "both", "expand": true})
+gui_widget(win, {"id": 1, "kind": "label", "text": "Platform demo", "parent": 0})
+gui_widget(win, {"id": 2, "kind": "label", "text": "", "parent": 0})
+
+# Radio group inside a panedwindow.
+gui_widget(win, {"id": 3, "kind": "panedwindow", "text": "", "orient": "horizontal", "parent": 0, "fill": "both", "expand": true})
+gui_widget(win, {"id": 4, "kind": "frame", "text": "Theme", "parent": 3, "fill": "both", "expand": true})
+gui_widget(win, {"id": 5, "kind": "radio", "text": "Light", "group": "theme", "value": "clam", "parent": 4})
+gui_widget(win, {"id": 6, "kind": "radio", "text": "Dark (clam)", "group": "theme", "value": "clam", "parent": 4})
+
+# Option menu and menubutton.
+gui_widget(win, {"id": 7, "kind": "label", "text": "Choose a color", "parent": 4})
+gui_widget(win, {"id": 8, "kind": "optionmenu", "text": "Red", "items": ["Red", "Green", "Blue"], "parent": 4})
+gui_widget(win, {"id": 9, "kind": "menubutton", "text": "Actions", "items": ["About", "Help"], "parent": 4})
+
+# A top-level menu bar.
+gui_widget(win, {"id": 10, "kind": "menu", "text": "File", "items": ["New", "Open", "---", "Close"]})
+
+# A tree that emits double-click (activate) events.
+gui_widget(win, {"id": 11, "kind": "tree", "text": "", "columns": ["Item"], "items": [["Alpha"], ["Beta"], ["Gamma"]], "parent": 4, "fill": "both", "expand": true})
+
+# A toplevel child window (starts hidden).
+gui_widget(win, {"id": 12, "kind": "toplevel", "text": "Child window", "width": 300, "height": 200})
+gui_widget(win, {"id": 13, "kind": "label", "text": "This is a child toplevel.", "parent": 12})
+
+# Status label and platform readout.
+gui_widget(win, {"id": 14, "kind": "label", "text": "Status: ready", "parent": 0})
+
+set theme to "clam"
+set running to true
+set child_shown to false
+
+while running
+    set event to gui_next_event(win)
+    if event["type"] is equal to "close"
+        set running to false
+    else
+        if event["type"] is equal to "widget"
+            if event["id"] is equal to 5
+                set theme to "clam"
+                gui_action(win, "theme", {"name": theme})
+                gui_set_text(win, 14, "Status: theme set to clam")
+            else
+                if event["id"] is equal to 6
+                    set theme to "clam"
+                    gui_action(win, "theme", {"name": theme})
+                    gui_set_text(win, 14, "Status: theme set to clam")
+                else
+                    if event["id"] is equal to 8
+                        gui_set_text(win, 14, "Status: color is " + event["value"])
+                    else
+                        if event["id"] is equal to 9
+                            if event["value"] is equal to "About"
+                                gui_action(win, "dialog", {"kind": "info", "title": "About", "message": "Widget Showcase demo"})
+                            else
+                                if event["value"] is equal to "Help"
+                                    gui_action(win, "dialog", {"kind": "info", "title": "Help", "message": "Use the menu, radios and option menu."})
+                                end
+                            end
+                        else
+                            if event["id"] is equal to 10
+                                if event["value"] is equal to "Close"
+                                    set running to false
+                                else
+                                    gui_set_text(win, 14, "Status: menu picked " + event["value"])
+                                end
+                            else
+                                if event["id"] is equal to 11
+                                    gui_set_text(win, 14, "Status: tree activated " + to_string(event["value"]))
+                                else
+                                    if event["id"] is equal to 12
+                                        if not child_shown
+                                            gui_action(win, "show", {"id": 12})
+                                            set child_shown to true
+                                            gui_set_text(win, 14, "Status: child window shown")
+                                        else
+                                            gui_action(win, "hide", {"id": 12})
+                                            set child_shown to false
+                                            gui_set_text(win, 14, "Status: child window hidden")
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
+gui_close(win)
