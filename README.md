@@ -5,8 +5,8 @@ syntax. Version 1.0 includes a self-hosted compiler and a Python-based bytecode 
 
 ## Documentation
 
-See [the combined A Mini and Aperture handover](HANDOVER.md) for setup,
-verification, remaining work and GitHub publishing instructions.
+See [development.md](development.md) for setup, verification, remaining work
+and GitHub publishing instructions.
 
 Start with the [documentation index](docs/README.md) for the tutorial, language
 reference, standard library, GUI guide, compiler tools and embedding API.
