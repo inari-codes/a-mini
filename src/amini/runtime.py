@@ -723,6 +723,12 @@ class Runtime:
         arguments = [self.evaluate(argument) for argument in expression.arguments]
         return self.call_builtin_values(expression, arguments)
 
+    def builtin(self, name: str, arguments, location):
+        """Dispatch a builtin call by name, used by AOT-compiled code."""
+        from .ast_nodes import CallExpression
+        expression = CallExpression(location, name, tuple())
+        return self.call_builtin_values(expression, arguments)
+
     def call_builtin_values(self, expression: CallExpression, arguments):
         if expression.name in ("sleep", "emit", "receive"):
             raise MiniRuntimeError(

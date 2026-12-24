@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  python:
+    name: Python checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e '.[dev]'
+      - name: Run pytest
+        run: python -m pytest -q
+      - name: Verify self-hosted compiler bootstrap
+        run: python selfhost/bootstrap.py
+
+  kotlin-parity:
+    name: Kotlin parity checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Install A Mini package
+        run: python -m pip install -e .
+      - name: Generate parity fixtures
+        run: PYTHONPATH=src python android/tests/generate_fixtures.py /tmp/amini-fixtures.json
+      - name: Set up JDK and Kotlin
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+      - name: Install Kotlin compiler
+        run: |
+          curl -fsSL https://github.com/JetBrains/kotlin/releases/download/v2.1.20/kotlin-compiler-2.1.20.zip -o /tmp/kotlin.zip
+          unzip -q /tmp/kotlin.zip -d /tmp/kotlin
+          echo "KOTLINC=/tmp/kotlin/kotlinc/bin/kotlinc" >> $GITHUB_ENV
+      - name: Compile and run Kotlin parity suite
+        run: |
+          kotlinc android/amini/src/main/kotlin/dev/aminilanguage/vm/*.kt \
+            android/tests/ParityMain.kt -include-runtime -d /tmp/amini-parity.jar
+          java -jar /tmp/amini-parity.jar /tmp/amini-fixtures.json

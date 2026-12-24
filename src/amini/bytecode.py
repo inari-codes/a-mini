@@ -425,6 +425,15 @@ def _optimize_code(instructions):
                 code[value_index] = ["CONST", result, operation[-2], operation[-1]]
                 code[index] = ["NOP", operation[-2], operation[-1]]
                 changed = True
+            elif operation[0] == "POP":
+                # Eliminate CONST followed by POP (discarded expression value).
+                prev = _previous_semantic(code, index, 1)
+                if prev is not None:
+                    p_index, = prev
+                    if code[p_index][0] == "CONST":
+                        code[p_index] = ["NOP", code[p_index][-2], code[p_index][-1]]
+                        code[index] = ["NOP", operation[-2], operation[-1]]
+                        changed = True
     return code
 
 

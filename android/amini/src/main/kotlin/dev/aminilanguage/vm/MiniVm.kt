@@ -200,7 +200,7 @@ internal class Session(val host: MiniHost, val limits: MiniLimits) {
         fun get(collection: Any?, key: Any?): Any? = when (collection) {
             is Map<*, *> -> if (collection.containsKey(key)) collection[key] else throw MiniException("Missing map key")
             is List<*> -> collection[normalize(index(key), collection.size)]
-            is String -> MiniValues.chars(collection).let { it[normalize(index(key), it.size)] }
+            is String -> MiniValues.charAt(collection, normalize(index(key), collection.codePointCount(0, collection.length)))
             else -> throw MiniException("Value is not indexable")
         }
         fun normalize(i: Int, size: Int): Int {

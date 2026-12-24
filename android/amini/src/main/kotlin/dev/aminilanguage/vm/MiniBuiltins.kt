@@ -29,24 +29,55 @@ internal object MiniBuiltins {
                     else -> throw MiniException("length expects a string, list or map")
                 }
             }
+            "length" -> {
+                arity(1)
+                when (val v = args[0]) {
+                    is String -> v.codePointCount(0, v.length).toLong()
+                    is List<*> -> v.size.toLong()
+                    is Map<*, *> -> v.size.toLong()
+                    else -> throw MiniException("length expects a string, list or map")
+                }
+            }
             "slice" -> {
                 arity(3)
                 val value = args[0]
-                val seq = when (value) {
-                    is String -> MiniValues.chars(value)
-                    is List<*> -> value
+                when (val seq = value) {
+                    is String -> {
+                        val size = seq.codePointCount(0, seq.length)
+                        fun bound(i: Int): Int {
+                            val n = MiniValues.integer(args[i])
+                            if (n < BigInteger.valueOf(-size.toLong())) return 0
+                            if (n > BigInteger.valueOf(size.toLong())) return size
+                            val x = n.toInt()
+                            return if (x < 0) size + x else x
+                        }
+                        // Convert code-point indices to char indices for substring.
+                        fun charIndex(cpIndex: Int): Int {
+                            var i = 0
+                            var cp = 0
+                            while (i < seq.length && cp < cpIndex) {
+                                i += Character.charCount(seq, i)
+                                cp++
+                            }
+                            return i
+                        }
+                        val start = charIndex(bound(1)); val end = charIndex(maxOf(start, bound(2)))
+                        checkedText(seq.substring(start, end))
+                    }
+                    is List<*> -> {
+                        val size = seq.size
+                        fun bound(i: Int): Int {
+                            val n = MiniValues.integer(args[i])
+                            if (n < BigInteger.valueOf(-size.toLong())) return 0
+                            if (n > BigInteger.valueOf(size.toLong())) return size
+                            val x = n.toInt()
+                            return if (x < 0) size + x else x
+                        }
+                        val start = bound(1); val end = maxOf(start, bound(2))
+                        checked(seq.subList(start, end))
+                    }
                     else -> throw MiniException("slice expects a string or list")
                 }
-                fun bound(i: Int): Int {
-                    val n = MiniValues.integer(args[i])
-                    if (n < BigInteger.valueOf(-seq.size.toLong())) return 0
-                    if (n > BigInteger.valueOf(seq.size.toLong())) return seq.size
-                    val x = n.toInt()
-                    return if (x < 0) seq.size + x else x
-                }
-                val start = bound(1); val end = maxOf(start, bound(2))
-                if (value is String) checkedText(seq.subList(start, end).joinToString(""))
-                else checked(seq.subList(start, end))
             }
             "lower", "upper", "trim" -> {
                 arity(1)
@@ -68,7 +99,18 @@ internal object MiniBuiltins {
                 arity(2)
                 checkedText(items(0).joinToString(text(1)) { string(it) })
             }
-            "replace" -> { arity(3); checkedText(text(0).replace(text(1), text(2))) }
+            "replace" -> {
+                arity(3, 4)
+                val text = text(0)
+                val old = text(1)
+                val new = text(2)
+                val count = if (args.size == 4) {
+                    val c = MiniValues.integer(args[3]).toInt()
+                    if (c < 0) throw MiniException("replace count must be nonnegative")
+                    c
+                } else -1
+                checkedText(text.replace(old, new, count))
+            }
             "starts_with" -> { arity(2); text(0).startsWith(text(1)) }
             "ends_with" -> { arity(2); text(0).endsWith(text(1)) }
             "contains" -> {

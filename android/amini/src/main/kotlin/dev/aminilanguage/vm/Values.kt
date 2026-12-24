@@ -43,6 +43,17 @@ internal object MiniValues {
         }
         return result
     }
+    fun charAt(text: String, index: Int): String {
+        var i = 0
+        var cpIndex = 0
+        while (i < text.length) {
+            val cp = Character.codePointAt(text, i)
+            if (cpIndex == index) return String(Character.toChars(cp))
+            i += Character.charCount(cp)
+            cpIndex++
+        }
+        throw MiniException("Index out of range")
+    }
     fun equal(a: Any?, b: Any?): Boolean {
         if (number(a) && number(b)) {
             return if (integral(a) && integral(b)) integer(a) == integer(b)
