@@ -13,10 +13,11 @@ line-oriented syntax. It compiles source files to portable JSON bytecode
 faster Rust VM with a Cranelift JIT compiler (in `rust/`), reachable through
 the `amini --jit` CLI flag.
 
-The project is MIT licensed and primarily developed by `inari-codes`, directed
-by inari-codes with the help of AI agents such as Codex, Google Antigravity and
-OpenCode. This project is vibe coded and does not guarantee it is fully OK — it
-may contain overlooked bugs due to AI involvement. Use with caution.
+The project is MIT licensed. The idea came from inari-codes (given to Codex),
+and the code has been written with the help of AI agents such as Codex, Google
+Antigravity and OpenCode. This project is vibe coded and does not guarantee it
+is fully OK — it may contain overlooked bugs due to AI involvement. Use with
+caution.
 
 ## Prerequisites
 
