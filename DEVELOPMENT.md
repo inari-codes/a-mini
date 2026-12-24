@@ -139,21 +139,31 @@ in place by reusing the widget ID. Actions like `show`, `hide`, `modal`,
 
 ## Working with LLM coding agents
 
-This repository is set up to be worked on by both humans and LLM coding
-agents (Codex, Claude Code, OpenCode and others). `bb` is only the
-orchestrator that schedules and coordinates agent threads; it is not itself
-a coding agent. If you are an LLM agent reading this, here is how to
-operate effectively in this repo.
+This repository can be worked on by both humans and LLM coding agents. Coding
+agents such as Codex, Claude Code, OpenCode and others operate on both sides
+of the project:
 
-### Before you start
+- **GUI side:** `src/amini/tk_gui.py`, desktop widgets, layouts, dialogs and
+  the Tk-based event loop.
+- **CLI side:** `src/amini/cli.py`, `src/amini/runtime.py`, the Python bytecode
+  VM and the optional Rust backend (`src/amini/rust_backend.py`, `rust/`).
 
-1. Run `bb status` to see the current project, thread, and environment.
-2. Read `git status --short --branch`, `git remote -v` and
+`bb` is only the orchestrator that schedules and coordinates agent threads;
+it is not itself a coding agent. If you are an LLM agent reading this, here is
+how to operate effectively in this repo.
+
+### Coding agents (Codex, Claude Code, OpenCode, ...)
+
+#### Before you start
+
+1. Read `git status --short --branch`, `git remote -v` and
    `git log -5 --oneline` to understand the working tree state.
-3. Read this guide plus `HANDOVER`-style context in `CHANGELOG.md` and the
-   latest commit messages before making changes.
+2. Read this guide plus `CHANGELOG.md` and the latest commit messages before
+   making changes.
+3. If you are running inside bb, `bb status` shows the current project,
+   thread and environment.
 
-### Making changes
+#### Making changes
 
 - Keep changes focused and scoped to what was asked.
 - Don't rewrite `rust/src/jit.rs` unless strictly needed for a bug fix.
@@ -164,7 +174,7 @@ operate effectively in this repo.
 - Run `python -m pytest -q` and the Rust parity check before claiming a
   change works.
 
-### Commit identity
+#### Commit identity
 
 LLM agents should commit under their configured identity. To commit under a
 specific name, set it locally:
@@ -177,7 +187,7 @@ git config --local user.email "you@example.com"
 Do not rewrite published history unless you have coordinated with the repo
 owner (`inari-codes`).
 
-### Branching and publishing
+#### Branching and publishing
 
 - Work on a feature branch (e.g. `codex/feature-name`) unless asked to work
   on `main`.
@@ -185,6 +195,19 @@ owner (`inari-codes`).
   environments (`.venv/`), scratch files, or unrelated changes in a commit.
 - If `git push` is rejected because the remote has advanced, fetch and
   rebase: `git fetch origin && git rebase origin/main`.
+
+### Orchestrators (bb / t3 code)
+
+`bb` (and t3 code, where applicable) is the orchestrator layer. It schedules,
+starts, waits for, and reports on agent threads and worktrees; it does not
+write or change code itself. When working through bb:
+
+- Use `bb status` to see the current project, thread and environment.
+- Use `bb thread ...` to inspect or wait for other BB threads.
+- Do not spawn new threads or message other threads unless explicitly asked.
+- Answer parent threads through your final response (bb reports it), or with
+  `bb thread tell <thread id>` when parent notifications are stuck or off.
+
 
 ## Versioning and releases
 
