@@ -13,7 +13,10 @@ line-oriented syntax. It compiles source files to portable JSON bytecode
 faster Rust VM with a Cranelift JIT compiler (in `rust/`), reachable through
 the `amini --jit` CLI flag.
 
-The project is MIT licensed and primarily developed by `inari-codes`.
+The project is MIT licensed and primarily developed by `inari-codes`, directed
+by inari-codes with the help of AI agents such as Codex, Google Antigravity and
+OpenCode. This project is vibe coded and does not guarantee it is fully OK — it
+may contain overlooked bugs due to AI involvement. Use with caution.
 
 ## Prerequisites
 
@@ -137,8 +140,10 @@ in place by reusing the widget ID. Actions like `show`, `hide`, `modal`,
 ## Working with LLM coding agents
 
 This repository is set up to be worked on by both humans and LLM coding
-agents (OpenCode / bb). If you are an LLM agent reading this, here is how
-to operate effectively in this repo.
+agents (Codex, Claude Code, OpenCode and others). `bb` is only the
+orchestrator that schedules and coordinates agent threads; it is not itself
+a coding agent. If you are an LLM agent reading this, here is how to
+operate effectively in this repo.
 
 ### Before you start
 
