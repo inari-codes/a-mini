@@ -199,15 +199,62 @@ owner (`inari-codes`).
 
 ### Orchestrators (bb / T3 Code)
 
-`bb` (and T3 Code, where applicable) is the orchestrator layer. It schedules,
-starts, waits for, and reports on agent threads and worktrees; it does not
-write or change code itself. When working through bb:
+`bb` and T3 Code are orchestrator layers. They schedule, start, wait for, and
+report on agent threads and worktrees; they do not write or change code
+themselves. Coding happens in the coding agents (Codex, Claude Code, OpenCode
+and others), while the orchestrator coordinates them.
 
-- Use `bb status` to see the current project, thread and environment.
-- Use `bb thread ...` to inspect or wait for other BB threads.
+#### bb (getbb.app)
+
+bb is an IDE that runs all your coding agents in one workspace. It is
+customizable with prompts and community plugins, runs on macOS, Windows and
+Linux, and has mobile apps for iPhone and Android.
+
+Key capabilities:
+- **Parallel agents:** ask one agent to plan, another to build, another to
+  review — and follow the handoffs in one thread.
+- **Persistent agents:** agents keep working on your machine; you get notified
+  on your phone when a decision needs you.
+- **Plugins:** 500+ community plugins are available through the bb marketplace.
+- **Guides:** orchestrate agents, schedule agents, test web apps, automate
+  browser tasks, run dev servers, work from anywhere.
+
+Common `bb` CLI commands:
+- `bb status` — see the current project, thread and environment.
+- `bb thread ...` — inspect or wait for other BB threads.
+- `bb thread tell <thread id>` — answer a parent thread when parent
+  notifications are stuck or off.
+- `bb guide` / `bb guide <chapter>` — BB concepts and command details.
+
+When working through bb:
 - Do not spawn new threads or message other threads unless explicitly asked.
 - Answer parent threads through your final response (bb reports it), or with
   `bb thread tell <thread id>` when parent notifications are stuck or off.
+- Never send acknowledgements or thanks, and do not wait for a reply to a
+  message that asks for nothing.
+
+#### T3 Code (t3.codes)
+
+T3 Code is an agent manager built for your computers, your agents and your
+subscriptions. It works with every coding agent (Claude Code, Codex CLI,
+OpenCode, Grok Build, Muse Code, Antigravity and more) and lets you use all
+your agents and all your computers together from one inbox.
+
+Key capabilities:
+- **Bring your own subscription:** connect your own accounts for each agent.
+- **Multi-device:** your phone, Linux box and Mac mini can all run agents in
+  one shared thread.
+- **Mobile-first:** iOS and Android apps with lock-screen live activities and
+  a real terminal in your pocket.
+- **Review before shipping:** read every line before it ships.
+- **Open source:** MIT licensed, on GitHub at github.com/pingdotgg/t3code.
+
+When working through T3 Code:
+- Talk to the agent, not the laptop — the app routes messages to the right
+  agent on the right machine.
+- Read every line before it ships.
+- Use the mobile app to monitor threads and approve decisions from anywhere.
+
 
 
 ## Versioning and releases
