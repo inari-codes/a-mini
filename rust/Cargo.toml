@@ -1,0 +1,29 @@
+[package]
+name = "amini-vm"
+version = "0.1.0"
+edition = "2021"
+description = "Fast Rust bytecode VM and Cranelift JIT compiler for A Mini (.amb)"
+license = "MIT"
+
+[features]
+default = ["jit"]
+jit = [
+    "dep:cranelift-codegen",
+    "dep:cranelift-frontend",
+    "dep:cranelift-jit",
+    "dep:cranelift-module",
+    "dep:cranelift-native",
+]
+
+[dependencies]
+indexmap = "2"
+serde_json = { version = "1", features = ["preserve_order"] }
+cranelift-codegen = { version = "0.116", optional = true }
+cranelift-frontend = { version = "0.116", optional = true }
+cranelift-jit = { version = "0.116", optional = true }
+cranelift-module = { version = "0.116", optional = true }
+cranelift-native = { version = "0.116", optional = true }
+
+[[bin]]
+name = "amini-rs"
+path = "src/main.rs"
