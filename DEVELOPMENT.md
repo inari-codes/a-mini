@@ -16,7 +16,7 @@ the `amini --jit` CLI flag.
 The project is MIT licensed. The idea came from inari-codes (given to Codex),
 and the code has been written with the help of AI agents such as Codex, Google
 Antigravity and OpenCode. This project is vibe coded and does not guarantee it
-is fully OK — it may contain overlooked bugs due to AI involvement. Use with
+is fully OK - it may contain overlooked bugs due to AI involvement. Use with
 caution.
 
 ## Prerequisites
@@ -200,9 +200,9 @@ owner (`inari-codes`).
 ### Orchestrators (bb / T3 Code)
 
 `bb` and T3 Code are orchestrator layers. They schedule, start, wait for, and
-report on agent threads and worktrees; they do not write or change code
+report on agent threads and worktrees, they do not write or change code
 themselves. Coding happens in the coding agents (Codex, Claude Code, OpenCode
-and others), while the orchestrator coordinates them.
+and others), while the orchestrator coordinates them. Orchestrators are great for developers using many AI coding agents at the same time without having to use separate GUI/CLI clients.
 
 #### bb (getbb.app)
 
