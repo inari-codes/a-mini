@@ -2,7 +2,7 @@
 
 Welcome to A Mini development. This guide covers both day-to-day human
 development and how to work effectively with LLM coding agents on this
-repository (OpenCode / bb). If you are looking for the language tutorial or
+repository. If you are looking for the language tutorial or
 reference, start with the [documentation index](docs/README.md) instead.
 
 ## What is A Mini?
@@ -197,9 +197,9 @@ owner (`inari-codes`).
 - If `git push` is rejected because the remote has advanced, fetch and
   rebase: `git fetch origin && git rebase origin/main`.
 
-### Orchestrators (bb / t3 code)
+### Orchestrators (bb / T3 Code)
 
-`bb` (and t3 code, where applicable) is the orchestrator layer. It schedules,
+`bb` (and T3 Code, where applicable) is the orchestrator layer. It schedules,
 starts, waits for, and reports on agent threads and worktrees; it does not
 write or change code itself. When working through bb:
 
