@@ -1,11 +1,9 @@
 # Development Guide
 
-Welcome to A Mini development! This guide is written for human developers
-working on the A Mini language, its Python VM, the optional Rust VM/JIT
-backend, and the desktop GUI toolkit.
-
-If you are looking for the language tutorial or reference, start with the
-[documentation index](docs/README.md) instead.
+Welcome to A Mini development. This guide covers both day-to-day human
+development and how to work effectively with LLM coding agents on this
+repository (OpenCode / bb). If you are looking for the language tutorial or
+reference, start with the [documentation index](docs/README.md) instead.
 
 ## What is A Mini?
 
@@ -24,6 +22,7 @@ The project is MIT licensed and primarily developed by `inari-codes`.
 - For the Rust VM: the Rust toolchain (`cargo`, `rustc`) at
   `~/.cargo/bin/`
 - Tkinter for desktop GUI programs (often packaged as `python3-tk` on Linux)
+- `gh` (GitHub CLI) if you want to create releases from the command line
 
 ## First steps
 
@@ -57,7 +56,7 @@ amini examples/hello.mini
 ├── android/            # Kotlin/JVM VM and Android adapter
 ├── selfhost/           # Self-hosted compiler written in A Mini
 ├── CHANGELOG.md        # Release notes
-└── development.md      # This file
+├── DEVELOPMENT.md      # This file
 ```
 
 ## Running the test suite
@@ -135,6 +134,53 @@ in place by reusing the widget ID. Actions like `show`, `hide`, `modal`,
 `items`, `value`, `dialog`, and `bind_shortcut` are dispatched through
 `gui_action(window, ...)` for cross-platform behavior.
 
+## Working with LLM coding agents
+
+This repository is set up to be worked on by both humans and LLM coding
+agents (OpenCode / bb). If you are an LLM agent reading this, here is how
+to operate effectively in this repo.
+
+### Before you start
+
+1. Run `bb status` to see the current project, thread, and environment.
+2. Read `git status --short --branch`, `git remote -v` and
+   `git log -5 --oneline` to understand the working tree state.
+3. Read this guide plus `HANDOVER`-style context in `CHANGELOG.md` and the
+   latest commit messages before making changes.
+
+### Making changes
+
+- Keep changes focused and scoped to what was asked.
+- Don't rewrite `rust/src/jit.rs` unless strictly needed for a bug fix.
+- Preserve existing default Python execution behavior — new features should
+  be opt-in (like `--jit`).
+- Add or update tests alongside feature code, and update `CHANGELOG.md`
+  for user-facing changes.
+- Run `python -m pytest -q` and the Rust parity check before claiming a
+  change works.
+
+### Commit identity
+
+LLM agents should commit under their configured identity. To commit under a
+specific name, set it locally:
+
+```bash
+git config --local user.name "Your Name"
+git config --local user.email "you@example.com"
+```
+
+Do not rewrite published history unless you have coordinated with the repo
+owner (`inari-codes`).
+
+### Branching and publishing
+
+- Work on a feature branch (e.g. `codex/feature-name`) unless asked to work
+  on `main`.
+- Push only changes you are authorized to publish. Never include local
+  environments (`.venv/`), scratch files, or unrelated changes in a commit.
+- If `git push` is rejected because the remote has advanced, fetch and
+  rebase: `git fetch origin && git rebase origin/main`.
+
 ## Versioning and releases
 
 A Mini uses semantic versioning. The current version is in
@@ -149,20 +195,6 @@ To cut a release:
 5. Create the GitHub release from the tag (not a draft, not a pre-release)
 
 The highest semver tag is shown as the "latest" release on GitHub.
-
-## Contributing
-
-- Keep changes focused and scoped to what was asked.
-- Don't rewrite `rust/src/jit.rs` unless strictly needed for a bug fix.
-- Preserve existing default Python execution behavior — new features should
-  be opt-in (like `--jit`).
-- Run `python -m pytest -q` and the Rust parity check before claiming a
-  change works.
-- Update `CHANGELOG.md` and `development.md` when you add user-facing
-  features.
-- Commit under your own identity. Set it locally if needed:
-  `git config --local user.name "Your Name"` and
-  `git config --local user.email "you@example.com"`.
 
 ## Remaining work
 
