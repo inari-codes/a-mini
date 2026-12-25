@@ -10,7 +10,7 @@ use indexmap::IndexMap;
 use std::collections::HashMap;
 use std::fmt;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Host services abstraction (mirrors Python/Kotlin host boundary).
 pub trait Host {
@@ -77,6 +77,33 @@ impl fmt::Display for VmError {
 
 impl std::error::Error for VmError {}
 
+/// Result of executing a frame: either it completed with a value, or it
+/// yielded control to the driver to wait for an async event.
+#[derive(Debug)]
+enum ExecResult {
+    Halt(Value),
+    Yielded { pc: usize, stack: Vec<Value> },
+}
+
+/// Reason the VM yielded control to the async driver.
+#[derive(Debug, Clone)]
+pub enum YieldReason {
+    /// Waiting for a sleep deadline to pass.
+    Sleep(Instant),
+    /// Waiting for a message on the named event queue.
+    Receive(String),
+    /// Waiting for a spawned task result.
+    Task(u64),
+}
+
+/// Outcome of an async builtin call.
+enum AsyncBuiltinOut {
+    /// Ready: return this value to the caller.
+    Value(Value),
+    /// Needs to wait: `yield_reason` is set, the frame should yield.
+    Yielded,
+}
+
 struct TryHandler {
     target: usize,
     error_name: String,
@@ -102,6 +129,11 @@ pub struct Vm<'a> {
     call_depth: usize,
     expression_depth: usize,
     modules: HashMap<String, ModuleState>,
+    /// Cooperative async runtime state (`sleep`, `emit`, `receive`, `spawn`,
+    /// `await`). Always present; sync programs never touch it.
+    async_rt: AsyncRt,
+    /// Why the VM last yielded control to the async driver, if any.
+    yield_reason: Option<YieldReason>,
     #[cfg(feature = "jit")]
     jit: Option<JitEngine>,
     #[cfg(feature = "jit")]
@@ -116,9 +148,6 @@ pub struct Vm<'a> {
     pub jit_compiled_count: usize,
     #[cfg(feature = "jit")]
     pub jit_invocations: usize,
-    /// Cooperative async runtime state (`sleep`, `emit`, `receive`, `spawn`,
-    /// `await`). Always present; sync programs never touch it.
-    async_rt: AsyncRt,
 }
 
 impl<'a> Vm<'a> {
@@ -136,6 +165,8 @@ impl<'a> Vm<'a> {
             call_depth: 0,
             expression_depth: 0,
             modules: HashMap::new(),
+            async_rt: AsyncRt::new(),
+            yield_reason: None,
             #[cfg(feature = "jit")]
             jit,
             #[cfg(feature = "jit")]
@@ -150,7 +181,6 @@ impl<'a> Vm<'a> {
             jit_compiled_count: 0,
             #[cfg(feature = "jit")]
             jit_invocations: 0,
-            async_rt: AsyncRt::new(),
         }
     }
 
@@ -169,15 +199,75 @@ impl<'a> Vm<'a> {
         let prog = Rc::new(program.clone());
         let mut globals = HashMap::new();
         let mut active_functions = HashMap::new();
-        self.exec_frame(
-            &prog,
-            &prog.code,
-            &mut globals,
-            &mut None,
-            &mut active_functions,
-            false,
-            0,
-        )
+
+        // Saved execution state across yields (pc and operand stack).
+        let mut saved_pc: Option<usize> = None;
+        let mut saved_stack: Option<Vec<Value>> = None;
+
+        loop {
+            match self.exec_frame(
+                &prog,
+                &prog.code,
+                &mut globals,
+                &mut None,
+                &mut active_functions,
+                false,
+                0,
+                saved_pc,
+                saved_stack,
+            )? {
+                ExecResult::Halt(value) => return Ok(value),
+                ExecResult::Yielded { pc, mut stack } => {
+                    let value = self.handle_yield_cooperative()?;
+                    if let Some(value) = value {
+                        stack.push(value);
+                    }
+                    saved_pc = Some(pc);
+                    saved_stack = Some(stack);
+                }
+            }
+        }
+    }
+
+    /// Resume execution after a yield by waiting for the async event that
+    /// caused it. Returns the value (if any) that should be pushed onto the
+    /// operand stack when the frame resumes.
+    fn handle_yield_cooperative(&mut self) -> Result<Option<Value>, VmError> {
+        match self.yield_reason.take() {
+            Some(YieldReason::Sleep(_deadline)) => {
+                // Sleep cooperatively: poll in short increments so the driver
+                // can check for receive events between sleeps.
+                while !self.async_rt.sleep_ready() {
+                    let remaining = self
+                        .async_rt
+                        .sleep_remaining()
+                        .unwrap_or(Duration::from_secs(30));
+                    let tick = remaining.min(Duration::from_millis(5));
+                    std::thread::sleep(tick);
+                }
+                self.async_rt.clear_sleep();
+                Ok(None)
+            }
+            Some(YieldReason::Receive(queue)) => {
+                // Poll the queue in short increments until a message arrives.
+                loop {
+                    if let Some(value) = self.async_rt.complete_receive(&queue) {
+                        return Ok(Some(value));
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+            Some(YieldReason::Task(id)) => {
+                // Poll for the task result.
+                loop {
+                    if let Some(result) = self.async_rt.task_result(id) {
+                        return Ok(Some(result));
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+            None => Ok(None),
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -190,11 +280,13 @@ impl<'a> Vm<'a> {
         active_functions: &mut HashMap<String, String>,
         is_function: bool,
         frame_key: u64,
-    ) -> Result<Value, VmError> {
-        let mut stack: Vec<Value> = Vec::with_capacity(64);
+        saved_pc: Option<usize>,
+        saved_stack: Option<Vec<Value>>,
+    ) -> Result<ExecResult, VmError> {
+        let mut stack = saved_stack.unwrap_or_default();
         let mut prepared: Vec<PreparedTarget> = Vec::new();
         let mut handlers: Vec<TryHandler> = Vec::new();
-        let mut pc: usize = 0;
+        let mut pc = saved_pc.unwrap_or(0);
         let uses_ticks = program.uses_ticks;
 
         while pc < code.len() {
@@ -435,7 +527,7 @@ impl<'a> Vm<'a> {
                         let mod_rc = Rc::new(mod_prog);
                         let mut mod_vars = HashMap::new();
                         let mut mod_fns = HashMap::new();
-                        self.exec_frame(
+                        match self.exec_frame(
                             &mod_rc,
                             &mod_rc.code,
                             &mut mod_vars,
@@ -443,7 +535,15 @@ impl<'a> Vm<'a> {
                             &mut mod_fns,
                             false,
                             0x1000_0000 + self.modules.len() as u64,
-                        )?;
+                            None,
+                            None,
+                        )? {
+                            ExecResult::Halt(_) => {}
+                            ExecResult::Yielded { .. } => {
+                                // The yield_reason is already set by the nested
+                                // frame; propagate it by returning Ok(None).
+                            }
+                        }
                         self.modules.insert(
                             alias.clone(),
                             ModuleState {
@@ -467,14 +567,23 @@ impl<'a> Vm<'a> {
                         }
                     }
                     Op::Call { name, argc } => {
-                        let args = take(&mut stack, *argc, line, col)?;
-                        let out = if matches!(name.as_str(), "sleep" | "emit" | "receive") {
-                            self.call_async_builtin(name, args, line, col)?
+                        if matches!(name.as_str(), "sleep" | "emit" | "receive") {
+                            let args = take(&mut stack, *argc, line, col)?;
+                            match self.call_async_builtin(name, &args, line, col)? {
+                                AsyncBuiltinOut::Value(out) => stack.push(out),
+                                AsyncBuiltinOut::Yielded => {
+                                    // Put args back on the stack for when we resume.
+                                    for arg in args.into_iter().rev() {
+                                        stack.push(arg);
+                                    }
+                                }
+                            }
                         } else {
-                            call_builtin(name, args, self.host)
-                                .map_err(|e| VmError::new(e, line, col))?
-                        };
-                        stack.push(out);
+                            let args = take(&mut stack, *argc, line, col)?;
+                            let out = call_builtin(name, args, self.host)
+                                .map_err(|e| VmError::new(e, line, col))?;
+                            stack.push(out);
+                        }
                     }
                     Op::CallUser { name, argc } => {
                         let args = take(&mut stack, *argc, line, col)?;
@@ -482,8 +591,16 @@ impl<'a> Vm<'a> {
                             .get(name)
                             .cloned()
                             .ok_or_else(|| VmError::new(format!("Undefined function '{name}'"), line, col))?;
-                        let out = self.call_function(program, &fn_id, args, globals, active_functions, line, col)?;
-                        stack.push(out);
+                        let val = self.call_function(
+                            program,
+                            &fn_id,
+                            args,
+                            globals,
+                            active_functions,
+                            line,
+                            col,
+                        )?;
+                        stack.push(val);
                     }
                     Op::CallPrepared { name, argc } => {
                         let args = take(&mut stack, *argc, line, col)?;
@@ -492,7 +609,7 @@ impl<'a> Vm<'a> {
                             .ok_or_else(|| VmError::new(format!("Missing prepared target for '{name}'"), line, col))?;
                         match target {
                             PreparedTarget::User { fn_id } => {
-                                let out = self.call_function(
+                                let val = self.call_function(
                                     program,
                                     &fn_id,
                                     args,
@@ -501,7 +618,7 @@ impl<'a> Vm<'a> {
                                     line,
                                     col,
                                 )?;
-                                stack.push(out);
+                                stack.push(val);
                             }
                             PreparedTarget::Module { .. } => {
                                 return Err(VmError::new("Invalid prepared user call", line, col));
@@ -520,8 +637,8 @@ impl<'a> Vm<'a> {
                                 .cloned()
                                 .ok_or_else(|| VmError::new(format!("Undefined function '{name}'"), line, col))?
                         };
-                        let out = self.call_module_function(module, &fn_id, args, line, col)?;
-                        stack.push(out);
+                        let val = self.call_module_function(module, &fn_id, args, line, col)?;
+                        stack.push(val);
                     }
                     Op::CallModulePrepared { name, argc } => {
                         let args = take(&mut stack, *argc, line, col)?;
@@ -530,8 +647,9 @@ impl<'a> Vm<'a> {
                             .ok_or_else(|| VmError::new(format!("Missing prepared target for '{name}'"), line, col))?;
                         match target {
                             PreparedTarget::Module { module, fn_id } => {
-                                let out = self.call_module_function(&module, &fn_id, args, line, col)?;
-                                stack.push(out);
+                                let val = self
+                                    .call_module_function(&module, &fn_id, args, line, col)?;
+                                stack.push(val);
                             }
                             PreparedTarget::User { .. } => {
                                 return Err(VmError::new("Invalid prepared module call", line, col));
@@ -640,7 +758,9 @@ impl<'a> Vm<'a> {
                             if let Some(result) = self.async_rt.task_result(id as u64) {
                                 stack.push(result);
                             } else {
+                                // Task not ready yet: push the id back and yield.
                                 stack.push(val);
+                                self.yield_reason = Some(YieldReason::Task(id as u64));
                             }
                         } else {
                             stack.push(val);
@@ -657,8 +777,12 @@ impl<'a> Vm<'a> {
             })();
 
             match result {
-                Ok(Some(ret)) => return Ok(ret),
-                Ok(None) => {}
+                Ok(Some(ret)) => return Ok(ExecResult::Halt(ret)),
+                Ok(None) => {
+                    if self.yield_reason.is_some() {
+                        return Ok(ExecResult::Yielded { pc, stack });
+                    }
+                }
                 Err(err) => {
                     if let Some(handler) = handlers.pop() {
                         stack.truncate(handler.stack_depth);
@@ -682,7 +806,7 @@ impl<'a> Vm<'a> {
             }
         }
 
-        Ok(Value::Null)
+        Ok(ExecResult::Halt(Value::Null))
     }
 
     #[cfg(feature = "jit")]
@@ -835,7 +959,7 @@ impl<'a> Vm<'a> {
                 col,
             ));
         }
-        let frame_key = hash_str(fn_id);
+        let frame_key = crate::vm::hash_str(fn_id);
 
         // Try Cranelift function-level JIT (supports direct self-recursion like fib(n)).
         #[cfg(feature = "jit")]
@@ -920,17 +1044,77 @@ impl<'a> Vm<'a> {
         let mut locals_opt = Some(frame_locals);
         let fcode = fdef.code.clone();
         self.call_depth += 1;
-        let res = self.exec_frame(
-            program,
-            &fcode,
-            globals,
-            &mut locals_opt,
-            active_functions,
-            true,
-            frame_key,
-        );
-        self.call_depth -= 1;
-        res
+
+        // Nested function calls handle yields by blocking (thread::sleep for
+        // sleep, queue wait for receive). This keeps the call stack simple:
+        // only the top-level `run()` loop yields cooperatively.
+        let mut saved_pc: Option<usize> = None;
+        let mut saved_stack: Option<Vec<Value>> = None;
+        loop {
+            match self.exec_frame(
+                program,
+                &fcode,
+                globals,
+                &mut locals_opt,
+                active_functions,
+                true,
+                frame_key,
+                saved_pc,
+                saved_stack,
+            )? {
+                ExecResult::Halt(val) => {
+                    self.call_depth -= 1;
+                    return Ok(val);
+                }
+                ExecResult::Yielded { pc, mut stack } => {
+                    saved_pc = Some(pc);
+                    let _value = self.handle_yield_blocking_cooperative(&mut stack)?;
+                    saved_stack = Some(stack);
+                }
+            }
+        }
+    }
+
+    /// Handle a yield from a nested function call by blocking until the event
+    /// is ready. `stack` is the operand stack; any value produced by the event
+    /// is pushed onto it.
+    fn handle_yield_blocking_cooperative(
+        &mut self,
+        stack: &mut Vec<Value>,
+    ) -> Result<(), VmError> {
+        match self.yield_reason.take() {
+            Some(YieldReason::Sleep(_deadline)) => {
+                while !self.async_rt.sleep_ready() {
+                    let remaining = self
+                        .async_rt
+                        .sleep_remaining()
+                        .unwrap_or(Duration::from_secs(30));
+                    let tick = remaining.min(Duration::from_millis(5));
+                    std::thread::sleep(tick);
+                }
+                self.async_rt.clear_sleep();
+            }
+            Some(YieldReason::Receive(queue)) => {
+                loop {
+                    if let Some(value) = self.async_rt.complete_receive(&queue) {
+                        stack.push(value);
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+            Some(YieldReason::Task(id)) => {
+                loop {
+                    if let Some(result) = self.async_rt.task_result(id) {
+                        stack.push(result);
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+            None => {}
+        }
+        Ok(())
     }
 
     fn call_module_function(
@@ -963,10 +1147,10 @@ impl<'a> Vm<'a> {
     fn call_async_builtin(
         &mut self,
         name: &str,
-        args: Vec<Value>,
+        args: &[Value],
         line: u32,
         col: u32,
-    ) -> Result<Value, VmError> {
+    ) -> Result<AsyncBuiltinOut, VmError> {
         match name {
             "sleep" => {
                 if args.len() != 1 {
@@ -986,8 +1170,14 @@ impl<'a> Vm<'a> {
                 if seconds < 0.0 {
                     return Err(VmError::new("'sleep' requires a non-negative number", line, col));
                 }
-                std::thread::sleep(Duration::from_secs_f64(seconds));
-                Ok(Value::Null)
+                let already_past = self.async_rt.schedule_sleep(seconds);
+                if already_past {
+                    return Ok(AsyncBuiltinOut::Value(Value::Null));
+                }
+                self.yield_reason = Some(YieldReason::Sleep(
+                    self.async_rt.sleep_deadline.unwrap(),
+                ));
+                Ok(AsyncBuiltinOut::Yielded)
             }
             "emit" => {
                 if args.len() != 2 {
@@ -1002,7 +1192,7 @@ impl<'a> Vm<'a> {
                     _ => return Err(VmError::new("'emit' requires a string event name", line, col)),
                 };
                 self.async_rt.emit(event_name, args[1].clone());
-                Ok(Value::Null)
+                Ok(AsyncBuiltinOut::Value(Value::Null))
             }
             "receive" => {
                 if args.len() != 1 {
@@ -1013,15 +1203,15 @@ impl<'a> Vm<'a> {
                     ));
                 }
                 let event_name = match &args[0] {
-                    Value::Str(s) => s.as_str(),
+                    Value::Str(s) => s.clone(),
                     _ => return Err(VmError::new("'receive' requires a string event name", line, col)),
                 };
-                match self
-                    .async_rt
-                    .receive(event_name, Duration::from_secs(30))
-                {
-                    Ok(value) => Ok(value),
-                    Err(message) => Err(VmError::new(message, line, col)),
+                match self.async_rt.begin_receive(event_name.clone()) {
+                    Ok(value) => Ok(AsyncBuiltinOut::Value(value)),
+                    Err(_) => {
+                        self.yield_reason = Some(YieldReason::Receive(event_name));
+                        Ok(AsyncBuiltinOut::Yielded)
+                    }
                 }
             }
             _ => Err(VmError::new(

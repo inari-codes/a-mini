@@ -53,3 +53,25 @@ jobs:
           kotlinc android/amini/src/main/kotlin/dev/aminilanguage/vm/*.kt \
             android/tests/ParityMain.kt -include-runtime -d /tmp/amini-parity.jar
           java -jar /tmp/amini-parity.jar /tmp/amini-fixtures.json
+
+  rust-parity:
+    name: Rust VM parity checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Install A Mini package
+        run: python -m pip install -e .
+      - name: Generate parity fixtures
+        run: PYTHONPATH=src python android/tests/generate_fixtures.py /tmp/amini-fixtures.json
+      - name: Build Rust VM
+        run: ~/.cargo/bin/cargo build --release --offline --manifest-path rust/Cargo.toml
+      - name: Run Rust parity suite
+        run: rust/target/release/amini-rs parity /tmp/amini-fixtures.json

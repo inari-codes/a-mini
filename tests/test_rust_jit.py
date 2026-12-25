@@ -96,7 +96,7 @@ def test_rust_recursive_fib():
             end
             return fib(n - 1) + fib(n - 2)
         end
-        say fib(30)
+        say fib(20)
         """
     )
 

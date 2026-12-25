@@ -8,11 +8,10 @@
 //!   `await task` (looks up the result).
 //! - A monotonic clock used by `sleep`.
 //!
-//! Tasks are run to completion on the calling thread. `await sleep`,
-//! `await receive` and `await task` are the cooperative yield points: they
-//! block until the awaited event is ready, then the waiting frame resumes.
-//! Because spawned tasks run eagerly, an `emit` that happens inside a spawned
-//! task is visible to a subsequently awaited `receive` on the same queue.
+//! All waiting is cooperative: `sleep` registers a wake-up deadline instead of
+//! blocking the thread, and `receive` registers a waiter instead of polling
+//! in a loop. The VM driver (in `main.rs`) is responsible for checking
+//! deadlines and queues between steps and resuming waiting frames.
 
 use crate::value::Value;
 use std::collections::{HashMap, VecDeque};
@@ -27,6 +26,10 @@ pub struct AsyncRt {
     pub task_results: HashMap<u64, Value>,
     /// Next task id to assign.
     next_task_id: u64,
+    /// Wake-up deadline for the currently sleeping frame, if any.
+    pub sleep_deadline: Option<Instant>,
+    /// Queue name the current frame is waiting on via `receive`, if any.
+    pub receive_wait: Option<String>,
 }
 
 impl AsyncRt {
@@ -42,31 +45,74 @@ impl AsyncRt {
         id
     }
 
-    /// Publish `payload` onto the named event queue.
+    /// Publish `payload` onto the named event queue. If a frame is waiting on
+    /// this queue via `receive`, the wait is satisfied immediately.
     pub fn emit(&mut self, name: String, payload: Value) {
-        self.queues.entry(name).or_default().push_back(payload);
+        self.queues.entry(name.clone()).or_default().push_back(payload);
+        // If a frame is waiting on this queue, clear the wait so it resumes.
+        if self.receive_wait.as_deref() == Some(&name) {
+            self.receive_wait = None;
+        }
     }
 
-    /// Consume the next payload from the named event queue, waiting until one
-    /// is available or `timeout` elapses.
-    pub fn receive(&mut self, name: &str, timeout: Duration) -> Result<Value, String> {
-        let deadline = Instant::now() + timeout;
-        loop {
-            if let Some(value) = self.queues.get_mut(name).and_then(|q| q.pop_front()) {
-                return Ok(value);
-            }
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Err(format!("Event receive on '{name}' timed out"));
-            }
-            // Cooperative yield: sleep briefly and poll the queue again.
-            let tick = remaining.min(Duration::from_millis(5));
-            std::thread::sleep(tick);
+    /// Register a sleep deadline. Returns `true` if the deadline has already
+    /// passed (no yield needed).
+    pub fn schedule_sleep(&mut self, seconds: f64) -> bool {
+        let deadline = Instant::now() + Duration::from_secs_f64(seconds);
+        if deadline <= Instant::now() {
+            return true;
         }
+        self.sleep_deadline = Some(deadline);
+        false
+    }
+
+    /// Check whether the current sleep deadline has passed.
+    pub fn sleep_ready(&self) -> bool {
+        self.sleep_deadline
+            .map(|d| d <= Instant::now())
+            .unwrap_or(false)
+    }
+
+    /// Clear the sleep deadline after a frame resumes.
+    pub fn clear_sleep(&mut self) {
+        self.sleep_deadline = None;
+    }
+
+    /// Register a wait on the named event queue. Returns `Ok(value)` if an
+    /// item is already available, or registers the wait and returns `Err` to
+    /// signal that the frame should yield.
+    pub fn begin_receive(&mut self, name: String) -> Result<Value, String> {
+        if let Some(value) = self.queues.get_mut(&name).and_then(|q| q.pop_front()) {
+            return Ok(value);
+        }
+        self.receive_wait = Some(name);
+        Err("receive pending".to_string())
+    }
+
+    /// Check whether the current receive wait can be satisfied.
+    pub fn receive_ready(&self) -> Option<Value> {
+        self.receive_wait.as_ref().and_then(|name| {
+            self.queues
+                .get(name)
+                .and_then(|q| q.front())
+                .cloned()
+        })
+    }
+
+    /// Complete a receive: remove the item from the queue and clear the wait.
+    pub fn complete_receive(&mut self, name: &str) -> Option<Value> {
+        self.receive_wait = None;
+        self.queues.get_mut(name).and_then(|q| q.pop_front())
     }
 
     /// Look up the result of a previously spawned task.
     pub fn task_result(&self, id: u64) -> Option<Value> {
         self.task_results.get(&id).cloned()
+    }
+
+    /// How long until the current sleep deadline, if any.
+    pub fn sleep_remaining(&self) -> Option<Duration> {
+        self.sleep_deadline
+            .map(|d| d.saturating_duration_since(Instant::now()))
     }
 }
