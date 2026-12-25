@@ -245,7 +245,6 @@ impl<'a> Vm<'a> {
                     let tick = remaining.min(Duration::from_millis(5));
                     std::thread::sleep(tick);
                 }
-                self.async_rt.clear_sleep();
                 Ok(None)
             }
             Some(YieldReason::Receive(queue)) => {
@@ -1092,7 +1091,6 @@ impl<'a> Vm<'a> {
                     let tick = remaining.min(Duration::from_millis(5));
                     std::thread::sleep(tick);
                 }
-                self.async_rt.clear_sleep();
             }
             Some(YieldReason::Receive(queue)) => {
                 loop {

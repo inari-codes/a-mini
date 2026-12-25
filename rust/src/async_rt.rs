@@ -55,15 +55,30 @@ impl AsyncRt {
         }
     }
 
-    /// Register a sleep deadline. Returns `true` if the deadline has already
-    /// passed (no yield needed).
+    /// Register a sleep deadline. Returns `true` if the sleep is already done
+    /// (deadline passed or already sleeping), `false` if the frame should yield.
+    /// If a deadline is already set (resuming after a yield), it is preserved
+    /// rather than reset so the sleep doesn't restart.
     pub fn schedule_sleep(&mut self, seconds: f64) -> bool {
-        let deadline = Instant::now() + Duration::from_secs_f64(seconds);
-        if deadline <= Instant::now() {
-            return true;
+        match self.sleep_deadline {
+            Some(deadline) if deadline <= Instant::now() => {
+                // Deadline already passed: sleep is done.
+                self.sleep_deadline = None;
+                true
+            }
+            Some(_) => {
+                // Already sleeping: keep waiting.
+                false
+            }
+            None => {
+                let deadline = Instant::now() + Duration::from_secs_f64(seconds);
+                if deadline <= Instant::now() {
+                    return true;
+                }
+                self.sleep_deadline = Some(deadline);
+                false
+            }
         }
-        self.sleep_deadline = Some(deadline);
-        false
     }
 
     /// Check whether the current sleep deadline has passed.
@@ -71,11 +86,6 @@ impl AsyncRt {
         self.sleep_deadline
             .map(|d| d <= Instant::now())
             .unwrap_or(false)
-    }
-
-    /// Clear the sleep deadline after a frame resumes.
-    pub fn clear_sleep(&mut self) {
-        self.sleep_deadline = None;
     }
 
     /// Register a wait on the named event queue. Returns `Ok(value)` if an
