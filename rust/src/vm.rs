@@ -68,7 +68,7 @@ impl VmError {
 impl fmt::Display for VmError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.line > 0 {
-            write!(f, "{} (line {}, col {})", self.message, self.line, self.col)
+            write!(f, "{} at line {}, column {}", self.message, self.line, self.col)
         } else {
             f.write_str(&self.message)
         }
@@ -76,33 +76,6 @@ impl fmt::Display for VmError {
 }
 
 impl std::error::Error for VmError {}
-
-/// Result of executing a frame: either it completed with a value, or it
-/// yielded control to the driver to wait for an async event.
-#[derive(Debug)]
-enum ExecResult {
-    Halt(Value),
-    Yielded { pc: usize, stack: Vec<Value> },
-}
-
-/// Reason the VM yielded control to the async driver.
-#[derive(Debug, Clone)]
-pub enum YieldReason {
-    /// Waiting for a sleep deadline to pass.
-    Sleep(Instant),
-    /// Waiting for a message on the named event queue.
-    Receive(String),
-    /// Waiting for a spawned task result.
-    Task(u64),
-}
-
-/// Outcome of an async builtin call.
-enum AsyncBuiltinOut {
-    /// Ready: return this value to the caller.
-    Value(Value),
-    /// Needs to wait: `yield_reason` is set, the frame should yield.
-    Yielded,
-}
 
 struct TryHandler {
     target: usize,
@@ -132,8 +105,6 @@ pub struct Vm<'a> {
     /// Cooperative async runtime state (`sleep`, `emit`, `receive`, `spawn`,
     /// `await`). Always present; sync programs never touch it.
     async_rt: AsyncRt,
-    /// Why the VM last yielded control to the async driver, if any.
-    yield_reason: Option<YieldReason>,
     #[cfg(feature = "jit")]
     jit: Option<JitEngine>,
     #[cfg(feature = "jit")]
@@ -166,7 +137,6 @@ impl<'a> Vm<'a> {
             expression_depth: 0,
             modules: HashMap::new(),
             async_rt: AsyncRt::new(),
-            yield_reason: None,
             #[cfg(feature = "jit")]
             jit,
             #[cfg(feature = "jit")]
@@ -199,74 +169,15 @@ impl<'a> Vm<'a> {
         let prog = Rc::new(program.clone());
         let mut globals = HashMap::new();
         let mut active_functions = HashMap::new();
-
-        // Saved execution state across yields (pc and operand stack).
-        let mut saved_pc: Option<usize> = None;
-        let mut saved_stack: Option<Vec<Value>> = None;
-
-        loop {
-            match self.exec_frame(
-                &prog,
-                &prog.code,
-                &mut globals,
-                &mut None,
-                &mut active_functions,
-                false,
-                0,
-                saved_pc,
-                saved_stack,
-            )? {
-                ExecResult::Halt(value) => return Ok(value),
-                ExecResult::Yielded { pc, mut stack } => {
-                    let value = self.handle_yield_cooperative()?;
-                    if let Some(value) = value {
-                        stack.push(value);
-                    }
-                    saved_pc = Some(pc);
-                    saved_stack = Some(stack);
-                }
-            }
-        }
-    }
-
-    /// Resume execution after a yield by waiting for the async event that
-    /// caused it. Returns the value (if any) that should be pushed onto the
-    /// operand stack when the frame resumes.
-    fn handle_yield_cooperative(&mut self) -> Result<Option<Value>, VmError> {
-        match self.yield_reason.take() {
-            Some(YieldReason::Sleep(_deadline)) => {
-                // Sleep cooperatively: poll in short increments so the driver
-                // can check for receive events between sleeps.
-                while !self.async_rt.sleep_ready() {
-                    let remaining = self
-                        .async_rt
-                        .sleep_remaining()
-                        .unwrap_or(Duration::from_secs(30));
-                    let tick = remaining.min(Duration::from_millis(5));
-                    std::thread::sleep(tick);
-                }
-                Ok(None)
-            }
-            Some(YieldReason::Receive(queue)) => {
-                // Poll the queue in short increments until a message arrives.
-                loop {
-                    if let Some(value) = self.async_rt.complete_receive(&queue) {
-                        return Ok(Some(value));
-                    }
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-            }
-            Some(YieldReason::Task(id)) => {
-                // Poll for the task result.
-                loop {
-                    if let Some(result) = self.async_rt.task_result(id) {
-                        return Ok(Some(result));
-                    }
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-            }
-            None => Ok(None),
-        }
+        self.exec_frame(
+            &prog,
+            &prog.code,
+            &mut globals,
+            &mut None,
+            &mut active_functions,
+            false,
+            0,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -279,13 +190,11 @@ impl<'a> Vm<'a> {
         active_functions: &mut HashMap<String, String>,
         is_function: bool,
         frame_key: u64,
-        saved_pc: Option<usize>,
-        saved_stack: Option<Vec<Value>>,
-    ) -> Result<ExecResult, VmError> {
-        let mut stack = saved_stack.unwrap_or_default();
+    ) -> Result<Value, VmError> {
+        let mut stack: Vec<Value> = Vec::with_capacity(64);
         let mut prepared: Vec<PreparedTarget> = Vec::new();
         let mut handlers: Vec<TryHandler> = Vec::new();
-        let mut pc = saved_pc.unwrap_or(0);
+        let mut pc: usize = 0;
         let uses_ticks = program.uses_ticks;
 
         while pc < code.len() {
@@ -295,517 +204,470 @@ impl<'a> Vm<'a> {
             let cur_pc = pc;
             pc += 1;
 
-            let result: Result<Option<Value>, VmError> = (|| {
-                if matches!(instr.op, Op::Tick) || !uses_ticks {
-                    self.steps += 1;
-                    if self.steps > self.limits.max_steps {
+            if matches!(instr.op, Op::Tick) || !uses_ticks {
+                self.steps += 1;
+                if self.steps > self.limits.max_steps {
+                    return Err(VmError::new(
+                        format!("Execution step limit of {} exceeded", self.limits.max_steps),
+                        line,
+                        col,
+                    ));
+                }
+            }
+
+            match &instr.op {
+                Op::Tick | Op::Nop => {}
+                Op::ExprEnter => {
+                    self.expression_depth += 1;
+                    if self.expression_depth > self.limits.max_expression_depth {
+                        self.expression_depth -= 1;
                         return Err(VmError::new(
-                            format!("Execution step limit of {} exceeded", self.limits.max_steps),
+                            format!(
+                                "Expression depth limit of {} exceeded",
+                                self.limits.max_expression_depth
+                            ),
                             line,
                             col,
                         ));
                     }
                 }
-
-                match &instr.op {
-                    Op::Tick | Op::Nop => {}
-                    Op::ExprEnter => {
-                        self.expression_depth += 1;
-                        if self.expression_depth > self.limits.max_expression_depth {
-                            self.expression_depth -= 1;
+                Op::ExprExit => {
+                    if self.expression_depth > 0 {
+                        self.expression_depth -= 1;
+                    }
+                }
+                Op::Const(v) => {
+                    if let Value::Str(s) = v {
+                        if s.len() > self.limits.max_string_bytes {
                             return Err(VmError::new(
                                 format!(
-                                    "Expression depth limit of {} exceeded",
-                                    self.limits.max_expression_depth
+                                    "String byte limit of {} exceeded",
+                                    self.limits.max_string_bytes
                                 ),
                                 line,
                                 col,
                             ));
                         }
                     }
-                    Op::ExprExit => {
-                        if self.expression_depth > 0 {
-                            self.expression_depth -= 1;
-                        }
+                    stack.push(v.clone());
+                }
+                Op::Load(name) => {
+                    let val = lookup_var(name, globals, locals)
+                        .ok_or_else(|| VmError::new(format!("Undefined variable '{name}'"), line, col))?;
+                    stack.push(val);
+                }
+                Op::Store(name) => {
+                    let val = pop(&mut stack, line, col)?;
+                    if let Some(loc) = locals.as_mut() {
+                        loc.insert(name.clone(), val);
+                    } else {
+                        globals.insert(name.clone(), val);
                     }
-                    Op::Const(v) => {
-                        if let Value::Str(s) = v {
-                            if s.len() > self.limits.max_string_bytes {
-                                return Err(VmError::new(
-                                    format!(
-                                        "String byte limit of {} exceeded",
-                                        self.limits.max_string_bytes
-                                    ),
-                                    line,
-                                    col,
-                                ));
+                }
+                Op::StoreIndex(name) => {
+                    let key = pop(&mut stack, line, col)?;
+                    let val = pop(&mut stack, line, col)?;
+                    let coll = lookup_var(name, globals, locals)
+                        .ok_or_else(|| VmError::new(format!("Undefined variable '{name}'"), line, col))?;
+                    store_index(&coll, &key, val, self.limits.max_collection_items, line, col)?;
+                }
+                Op::StoreIndexValue => {
+                    let key = pop(&mut stack, line, col)?;
+                    let coll = pop(&mut stack, line, col)?;
+                    let val = pop(&mut stack, line, col)?;
+                    store_index(&coll, &key, val, self.limits.max_collection_items, line, col)?;
+                }
+                Op::CheckCollection(count) => {
+                    if *count > self.limits.max_collection_items {
+                        return Err(VmError::new(
+                            format!(
+                                "Collection item limit of {} exceeded",
+                                self.limits.max_collection_items
+                            ),
+                            line,
+                            col,
+                        ));
+                    }
+                }
+                Op::List(count) => {
+                    let items = take(&mut stack, *count, line, col)?;
+                    stack.push(Value::List(Rc::new(std::cell::RefCell::new(items))));
+                }
+                Op::Map(count) => {
+                    let values = take(&mut stack, count * 2, line, col)?;
+                    let mut map = IndexMap::new();
+                    for pair in values.chunks_exact(2) {
+                        let k = pair[0].key_string().map_err(|e| VmError::new(e, line, col))?;
+                        map.insert(k, pair[1].clone());
+                    }
+                    stack.push(Value::Map(Rc::new(std::cell::RefCell::new(map))));
+                }
+                Op::MapNew => {
+                    stack.push(Value::Map(Rc::new(std::cell::RefCell::new(IndexMap::new()))));
+                }
+                Op::MapSet => {
+                    let val = pop(&mut stack, line, col)?;
+                    let key = pop(&mut stack, line, col)?;
+                    let mapping = pop(&mut stack, line, col)?;
+                    let k = key.key_string().map_err(|e| VmError::new(e, line, col))?;
+                    match mapping {
+                        Value::Map(ref m) => {
+                            m.borrow_mut().insert(k, val);
+                            stack.push(mapping);
+                        }
+                        _ => return Err(VmError::new("MAP_SET requires a map", line, col)),
+                    }
+                }
+                Op::Get => {
+                    let key = pop(&mut stack, line, col)?;
+                    let coll = pop(&mut stack, line, col)?;
+                    let val = match (&coll, &key) {
+                        (Value::List(list), Value::Int(i)) => {
+                            let items = list.borrow();
+                            let idx = if *i < 0 {
+                                items.len() as i64 + *i
+                            } else {
+                                *i
+                            };
+                            if idx < 0 || idx as usize >= items.len() {
+                                return Err(VmError::new("List index out of range", line, col));
                             }
+                            items[idx as usize].clone()
                         }
-                        stack.push(v.clone());
-                    }
-                    Op::Load(name) => {
-                        let val = lookup_var(name, globals, locals)
-                            .ok_or_else(|| VmError::new(format!("Undefined variable '{name}'"), line, col))?;
-                        stack.push(val);
-                    }
-                    Op::Store(name) => {
-                        let val = pop(&mut stack, line, col)?;
-                        if let Some(loc) = locals.as_mut() {
-                            loc.insert(name.clone(), val);
-                        } else {
-                            globals.insert(name.clone(), val);
-                        }
-                    }
-                    Op::StoreIndex(name) => {
-                        let key = pop(&mut stack, line, col)?;
-                        let val = pop(&mut stack, line, col)?;
-                        let coll = lookup_var(name, globals, locals)
-                            .ok_or_else(|| VmError::new(format!("Undefined variable '{name}'"), line, col))?;
-                        store_index(&coll, &key, val, self.limits.max_collection_items, line, col)?;
-                    }
-                    Op::StoreIndexValue => {
-                        let key = pop(&mut stack, line, col)?;
-                        let coll = pop(&mut stack, line, col)?;
-                        let val = pop(&mut stack, line, col)?;
-                        store_index(&coll, &key, val, self.limits.max_collection_items, line, col)?;
-                    }
-                    Op::CheckCollection(count) => {
-                        if *count > self.limits.max_collection_items {
-                            return Err(VmError::new(
-                                format!(
-                                    "Collection item limit of {} exceeded",
-                                    self.limits.max_collection_items
-                                ),
-                                line,
-                                col,
-                            ));
-                        }
-                    }
-                    Op::List(count) => {
-                        let items = take(&mut stack, *count, line, col)?;
-                        stack.push(Value::List(Rc::new(std::cell::RefCell::new(items))));
-                    }
-                    Op::Map(count) => {
-                        let values = take(&mut stack, count * 2, line, col)?;
-                        let mut map = IndexMap::new();
-                        for pair in values.chunks_exact(2) {
-                            let k = pair[0].key_string().map_err(|e| VmError::new(e, line, col))?;
-                            map.insert(k, pair[1].clone());
-                        }
-                        stack.push(Value::Map(Rc::new(std::cell::RefCell::new(map))));
-                    }
-                    Op::MapNew => {
-                        stack.push(Value::Map(Rc::new(std::cell::RefCell::new(IndexMap::new()))));
-                    }
-                    Op::MapSet => {
-                        let val = pop(&mut stack, line, col)?;
-                        let key = pop(&mut stack, line, col)?;
-                        let mapping = pop(&mut stack, line, col)?;
-                        let k = key.key_string().map_err(|e| VmError::new(e, line, col))?;
-                        match mapping {
-                            Value::Map(ref m) => {
-                                m.borrow_mut().insert(k, val);
-                                stack.push(mapping);
+                        (Value::Str(s), Value::Int(i)) => {
+                            let len = s.chars().count() as i64;
+                            let idx = if *i < 0 { len + *i } else { *i };
+                            if idx < 0 || idx >= len {
+                                return Err(VmError::new("String index out of range", line, col));
                             }
-                            _ => return Err(VmError::new("MAP_SET requires a map", line, col)),
+                            let ch = s.chars().nth(idx as usize).unwrap();
+                            Value::Str(ch.to_string())
                         }
-                    }
-                    Op::Get => {
-                        let key = pop(&mut stack, line, col)?;
-                        let coll = pop(&mut stack, line, col)?;
-                        let val = match (&coll, &key) {
-                            (Value::List(list), Value::Int(i)) => {
-                                let items = list.borrow();
-                                let idx = if *i < 0 {
-                                    items.len() as i64 + *i
-                                } else {
-                                    *i
-                                };
-                                if idx < 0 || idx as usize >= items.len() {
-                                    return Err(VmError::new("List index out of range", line, col));
-                                }
-                                items[idx as usize].clone()
-                            }
-                            (Value::Str(s), Value::Int(i)) => {
-                                let len = s.chars().count() as i64;
-                                let idx = if *i < 0 { len + *i } else { *i };
-                                if idx < 0 || idx >= len {
-                                    return Err(VmError::new("String index out of range", line, col));
-                                }
-                                let ch = s.chars().nth(idx as usize).unwrap();
-                                Value::Str(ch.to_string())
-                            }
-                            (Value::Map(map), Value::Str(k)) => map
-                                .borrow()
-                                .get(k)
-                                .cloned()
-                                .ok_or_else(|| VmError::new(format!("Missing key '{k}'"), line, col))?,
-                            _ => {
-                                return Err(VmError::new(
-                                    format!(
-                                        "Invalid collection index ({} with {})",
-                                        coll.type_name(),
-                                        key.type_name()
-                                    ),
-                                    line,
-                                    col,
-                                ))
-                            }
-                        };
-                        stack.push(val);
-                    }
-                    Op::Unary(op) => {
-                        let val = pop(&mut stack, line, col)?;
-                        let out = match (op, val) {
-                            (UnaryOp::Negate, Value::Int(i)) => Value::Int(-i),
-                            (UnaryOp::Negate, Value::Float(f)) => Value::Float(-f),
-                            (UnaryOp::Negate, _) => {
-                                return Err(VmError::new("Unary minus requires a number", line, col))
-                            }
-                            (UnaryOp::Not, Value::Bool(b)) => Value::Bool(!b),
-                            (UnaryOp::Not, _) => {
-                                return Err(VmError::new("'not' requires a boolean", line, col))
-                            }
-                        };
-                        stack.push(out);
-                    }
-                    Op::Binary(op) => {
-                        let right = pop(&mut stack, line, col)?;
-                        let left = pop(&mut stack, line, col)?;
-                        let out = eval_binary(*op, left, right, self.limits.max_string_bytes, line, col)?;
-                        stack.push(out);
-                    }
-                    Op::AssertBool => {
-                        let val = pop(&mut stack, line, col)?;
-                        if !matches!(val, Value::Bool(_)) {
-                            return Err(VmError::new("Logical operators require booleans", line, col));
-                        }
-                        stack.push(val);
-                    }
-                    Op::AssertLogical(op_name) => {
-                        let val = pop(&mut stack, line, col)?;
-                        if !matches!(val, Value::Bool(_)) {
-                            return Err(VmError::new(
-                                format!("'{}' requires booleans", op_name.to_lowercase()),
-                                line,
-                                col,
-                            ));
-                        }
-                        stack.push(val);
-                    }
-                    Op::DefineFunction { name, fn_id } => {
-                        active_functions.insert(name.clone(), fn_id.clone());
-                    }
-                    Op::PrepareUser(name) => {
-                        let fn_id = active_functions
-                            .get(name)
+                        (Value::Map(map), Value::Str(k)) => map
+                            .borrow()
+                            .get(k)
                             .cloned()
-                            .ok_or_else(|| VmError::new(format!("Undefined function '{name}'"), line, col))?;
-                        prepared.push(PreparedTarget::User { fn_id });
+                            .ok_or_else(|| VmError::new(format!("Missing key '{k}'"), line, col))?,
+                        _ => {
+                            return Err(VmError::new(
+                                format!(
+                                    "Invalid collection index ({} with {})",
+                                    coll.type_name(),
+                                    key.type_name()
+                                ),
+                                line,
+                                col,
+                            ))
+                        }
+                    };
+                    stack.push(val);
+                }
+                Op::Unary(op) => {
+                    let val = pop(&mut stack, line, col)?;
+                    let out = match (op, val) {
+                        (UnaryOp::Negate, Value::Int(i)) => Value::Int(-i),
+                        (UnaryOp::Negate, Value::Float(f)) => Value::Float(-f),
+                        (UnaryOp::Negate, _) => {
+                            return Err(VmError::new("Unary minus requires a number", line, col))
+                        }
+                        (UnaryOp::Not, Value::Bool(b)) => Value::Bool(!b),
+                        (UnaryOp::Not, _) => {
+                            return Err(VmError::new("'not' requires a boolean", line, col))
+                        }
+                    };
+                    stack.push(out);
+                }
+                Op::Binary(op) => {
+                    let right = pop(&mut stack, line, col)?;
+                    let left = pop(&mut stack, line, col)?;
+                    let out = eval_binary(*op, left, right, self.limits.max_string_bytes, line, col)?;
+                    stack.push(out);
+                }
+                Op::AssertBool => {
+                    let val = pop(&mut stack, line, col)?;
+                    if !matches!(val, Value::Bool(_)) {
+                        return Err(VmError::new("Logical operators require booleans", line, col));
                     }
-                    Op::PrepareModule { module, name } => {
+                    stack.push(val);
+                }
+                Op::AssertLogical(op_name) => {
+                    let val = pop(&mut stack, line, col)?;
+                    if !matches!(val, Value::Bool(_)) {
+                        return Err(VmError::new(
+                            format!("'{}' requires booleans", op_name.to_lowercase()),
+                            line,
+                            col,
+                        ));
+                    }
+                    stack.push(val);
+                }
+                Op::DefineFunction { name, fn_id } => {
+                    active_functions.insert(name.clone(), fn_id.clone());
+                }
+                Op::PrepareUser(name) => {
+                    let fn_id = active_functions
+                        .get(name)
+                        .cloned()
+                        .ok_or_else(|| VmError::new(format!("Undefined function '{name}'"), line, col))?;
+                    prepared.push(PreparedTarget::User { fn_id });
+                }
+                Op::PrepareModule { module, name } => {
+                    let m = self
+                        .modules
+                        .get(module)
+                        .ok_or_else(|| VmError::new(format!("Unknown module '{module}'"), line, col))?;
+                    let fn_id = m
+                        .active_functions
+                        .get(name)
+                        .cloned()
+                        .ok_or_else(|| VmError::new(format!("Undefined function '{name}'"), line, col))?;
+                    prepared.push(PreparedTarget::Module {
+                        module: module.clone(),
+                        fn_id,
+                    });
+                }
+                Op::Import { path, alias } => {
+                    let mod_prog = self
+                        .host
+                        .load_module(path)
+                        .map_err(|e| VmError::new(e, line, col))?;
+                    let mod_rc = Rc::new(mod_prog);
+                    let mut mod_vars = HashMap::new();
+                    let mut mod_fns = HashMap::new();
+                    self.exec_frame(
+                        &mod_rc,
+                        &mod_rc.code,
+                        &mut mod_vars,
+                        &mut None,
+                        &mut mod_fns,
+                        false,
+                        0x1000_0000 + self.modules.len() as u64,
+                    )?;
+                    self.modules.insert(
+                        alias.clone(),
+                        ModuleState {
+                            program: mod_rc,
+                            variables: mod_vars,
+                            active_functions: mod_fns,
+                        },
+                    );
+                }
+                Op::TryBegin { target, error_name } => {
+                    handlers.push(TryHandler {
+                        target: *target,
+                        error_name: error_name.clone(),
+                        stack_depth: stack.len(),
+                        expression_depth: self.expression_depth,
+                    });
+                }
+                Op::TryEnd => {
+                    if handlers.pop().is_none() {
+                        return Err(VmError::new("Invalid bytecode exception stack", line, col));
+                    }
+                }
+                Op::Call { name, argc } => {
+                    if matches!(name.as_str(), "sleep" | "emit" | "receive") {
+                        let args = take(&mut stack, *argc, line, col)?;
+                        let out = self.call_async_builtin(name, &args, line, col)?;
+                        stack.push(out);
+                    } else {
+                        let args = take(&mut stack, *argc, line, col)?;
+                        let out = call_builtin(name, args, self.host)
+                            .map_err(|e| VmError::new(e, line, col))?;
+                        stack.push(out);
+                    }
+                }
+                Op::CallUser { name, argc } => {
+                    let args = take(&mut stack, *argc, line, col)?;
+                    let fn_id = active_functions
+                        .get(name)
+                        .cloned()
+                        .ok_or_else(|| VmError::new(format!("Undefined function '{name}'"), line, col))?;
+                    let val = self.call_function(
+                        program,
+                        &fn_id,
+                        args,
+                        globals,
+                        active_functions,
+                        line,
+                        col,
+                    )?;
+                    stack.push(val);
+                }
+                Op::CallPrepared { name, argc } => {
+                    let args = take(&mut stack, *argc, line, col)?;
+                    let target = prepared
+                        .pop()
+                        .ok_or_else(|| VmError::new(format!("Missing prepared target for '{name}'"), line, col))?;
+                    match target {
+                        PreparedTarget::User { fn_id } => {
+                            let val = self.call_function(
+                                program,
+                                &fn_id,
+                                args,
+                                globals,
+                                active_functions,
+                                line,
+                                col,
+                            )?;
+                            stack.push(val);
+                        }
+                        PreparedTarget::Module { .. } => {
+                            return Err(VmError::new("Invalid prepared user call", line, col));
+                        }
+                    }
+                }
+                Op::CallModule { module, name, argc } => {
+                    let args = take(&mut stack, *argc, line, col)?;
+                    let fn_id = {
                         let m = self
                             .modules
                             .get(module)
                             .ok_or_else(|| VmError::new(format!("Unknown module '{module}'"), line, col))?;
-                        let fn_id = m
-                            .active_functions
+                        m.active_functions
                             .get(name)
                             .cloned()
-                            .ok_or_else(|| VmError::new(format!("Undefined function '{name}'"), line, col))?;
-                        prepared.push(PreparedTarget::Module {
-                            module: module.clone(),
-                            fn_id,
-                        });
-                    }
-                    Op::Import { path, alias } => {
-                        let mod_prog = self
-                            .host
-                            .load_module(path)
-                            .map_err(|e| VmError::new(e, line, col))?;
-                        let mod_rc = Rc::new(mod_prog);
-                        let mut mod_vars = HashMap::new();
-                        let mut mod_fns = HashMap::new();
-                        match self.exec_frame(
-                            &mod_rc,
-                            &mod_rc.code,
-                            &mut mod_vars,
-                            &mut None,
-                            &mut mod_fns,
-                            false,
-                            0x1000_0000 + self.modules.len() as u64,
-                            None,
-                            None,
-                        )? {
-                            ExecResult::Halt(_) => {}
-                            ExecResult::Yielded { .. } => {
-                                // The yield_reason is already set by the nested
-                                // frame; propagate it by returning Ok(None).
-                            }
-                        }
-                        self.modules.insert(
-                            alias.clone(),
-                            ModuleState {
-                                program: mod_rc,
-                                variables: mod_vars,
-                                active_functions: mod_fns,
-                            },
-                        );
-                    }
-                    Op::TryBegin { target, error_name } => {
-                        handlers.push(TryHandler {
-                            target: *target,
-                            error_name: error_name.clone(),
-                            stack_depth: stack.len(),
-                            expression_depth: self.expression_depth,
-                        });
-                    }
-                    Op::TryEnd => {
-                        if handlers.pop().is_none() {
-                            return Err(VmError::new("Invalid bytecode exception stack", line, col));
-                        }
-                    }
-                    Op::Call { name, argc } => {
-                        if matches!(name.as_str(), "sleep" | "emit" | "receive") {
-                            let args = take(&mut stack, *argc, line, col)?;
-                            match self.call_async_builtin(name, &args, line, col)? {
-                                AsyncBuiltinOut::Value(out) => stack.push(out),
-                                AsyncBuiltinOut::Yielded => {
-                                    // Put args back on the stack for when we resume.
-                                    for arg in args.into_iter().rev() {
-                                        stack.push(arg);
-                                    }
-                                }
-                            }
-                        } else {
-                            let args = take(&mut stack, *argc, line, col)?;
-                            let out = call_builtin(name, args, self.host)
-                                .map_err(|e| VmError::new(e, line, col))?;
-                            stack.push(out);
-                        }
-                    }
-                    Op::CallUser { name, argc } => {
-                        let args = take(&mut stack, *argc, line, col)?;
-                        let fn_id = active_functions
-                            .get(name)
-                            .cloned()
-                            .ok_or_else(|| VmError::new(format!("Undefined function '{name}'"), line, col))?;
-                        let val = self.call_function(
-                            program,
-                            &fn_id,
-                            args,
-                            globals,
-                            active_functions,
-                            line,
-                            col,
-                        )?;
-                        stack.push(val);
-                    }
-                    Op::CallPrepared { name, argc } => {
-                        let args = take(&mut stack, *argc, line, col)?;
-                        let target = prepared
-                            .pop()
-                            .ok_or_else(|| VmError::new(format!("Missing prepared target for '{name}'"), line, col))?;
-                        match target {
-                            PreparedTarget::User { fn_id } => {
-                                let val = self.call_function(
-                                    program,
-                                    &fn_id,
-                                    args,
-                                    globals,
-                                    active_functions,
-                                    line,
-                                    col,
-                                )?;
-                                stack.push(val);
-                            }
-                            PreparedTarget::Module { .. } => {
-                                return Err(VmError::new("Invalid prepared user call", line, col));
-                            }
-                        }
-                    }
-                    Op::CallModule { module, name, argc } => {
-                        let args = take(&mut stack, *argc, line, col)?;
-                        let fn_id = {
-                            let m = self
-                                .modules
-                                .get(module)
-                                .ok_or_else(|| VmError::new(format!("Unknown module '{module}'"), line, col))?;
-                            m.active_functions
-                                .get(name)
-                                .cloned()
-                                .ok_or_else(|| VmError::new(format!("Undefined function '{name}'"), line, col))?
-                        };
-                        let val = self.call_module_function(module, &fn_id, args, line, col)?;
-                        stack.push(val);
-                    }
-                    Op::CallModulePrepared { name, argc } => {
-                        let args = take(&mut stack, *argc, line, col)?;
-                        let target = prepared
-                            .pop()
-                            .ok_or_else(|| VmError::new(format!("Missing prepared target for '{name}'"), line, col))?;
-                        match target {
-                            PreparedTarget::Module { module, fn_id } => {
-                                let val = self
-                                    .call_module_function(&module, &fn_id, args, line, col)?;
-                                stack.push(val);
-                            }
-                            PreparedTarget::User { .. } => {
-                                return Err(VmError::new("Invalid prepared module call", line, col));
-                            }
-                        }
-                    }
-                    Op::Print => {
-                        let val = pop(&mut stack, line, col)?;
-                        self.host.output(&val);
-                    }
-                    Op::Pop => {
-                        pop(&mut stack, line, col)?;
-                    }
-                    Op::Jump(target) => {
-                        // Hot back-edge: try Cranelift JIT for tight numeric loops!
-                        #[cfg(feature = "jit")]
-                        if *target < cur_pc && self.limits.enable_jit && stack.is_empty() {
-                            if let Some(new_pc) = self.try_run_jit_loop(
-                                frame_key,
-                                code,
-                                *target,
-                                cur_pc,
-                                globals,
-                                locals,
-                                uses_ticks,
-                                line,
-                                col,
-                            )? {
-                                pc = new_pc;
-                                return Ok(None);
-                            }
-                        }
-                        pc = *target;
-                    }
-                    Op::JumpFalse(target) => {
-                        let val = pop(&mut stack, line, col)?;
-                        match val {
-                            Value::Bool(b) => {
-                                if !b {
-                                    pc = *target;
-                                }
-                            }
-                            _ => return Err(VmError::new("Branch condition must be a boolean", line, col)),
-                        }
-                    }
-                    Op::JumpTrue(target) => {
-                        let val = pop(&mut stack, line, col)?;
-                        match val {
-                            Value::Bool(b) => {
-                                if b {
-                                    pc = *target;
-                                }
-                            }
-                            _ => return Err(VmError::new("Branch condition must be a boolean", line, col)),
-                        }
-                    }
-                    Op::Branch { kind, target } => {
-                        let val = pop(&mut stack, line, col)?;
-                        match val {
-                            Value::Bool(b) => {
-                                let should_jump = match kind {
-                                    crate::bytecode::BranchKind::If
-                                    | crate::bytecode::BranchKind::While
-                                    | crate::bytecode::BranchKind::And => !b,
-                                    crate::bytecode::BranchKind::Or => b,
-                                };
-                                if should_jump {
-                                    pc = *target;
-                                }
-                            }
-                            _ => return Err(VmError::new(kind.error_message(), line, col)),
-                        }
-                    }
-                    Op::Halt => return Ok(Some(Value::Null)),
-                    Op::Return => {
-                        if !is_function {
-                            return Err(VmError::new(
-                                "'return' can only be used inside a function",
-                                line,
-                                col,
-                            ));
-                        }
-                        let val = pop(&mut stack, line, col)?;
-                        return Ok(Some(val));
-                    }
-                    Op::Throw => {
-                        let val = pop(&mut stack, line, col)?;
-                        let msg = match val {
-                            Value::Str(s) => s,
-                            Value::Int(i) => i.to_string(),
-                            Value::Float(f) => f.to_string(),
-                            Value::Bool(b) => b.to_string(),
-                            _ => {
-                                return Err(VmError::new(
-                                    "throw requires a string, number, or boolean",
-                                    line,
-                                    col,
-                                ))
-                            }
-                        };
-                        return Err(VmError::new(msg, line, col));
-                    }
-                    Op::Await => {
-                        let val = pop(&mut stack, line, col)?;
-                        if let Value::Int(id) = val {
-                            if let Some(result) = self.async_rt.task_result(id as u64) {
-                                stack.push(result);
-                            } else {
-                                // Task not ready yet: push the id back and yield.
-                                stack.push(val);
-                                self.yield_reason = Some(YieldReason::Task(id as u64));
-                            }
-                        } else {
+                            .ok_or_else(|| VmError::new(format!("Undefined function '{name}'"), line, col))?
+                    };
+                    let val = self.call_module_function(module, &fn_id, args, line, col)?;
+                    stack.push(val);
+                }
+                Op::CallModulePrepared { name, argc } => {
+                    let args = take(&mut stack, *argc, line, col)?;
+                    let target = prepared
+                        .pop()
+                        .ok_or_else(|| VmError::new(format!("Missing prepared target for '{name}'"), line, col))?;
+                    match target {
+                        PreparedTarget::Module { module, fn_id } => {
+                            let val = self
+                                .call_module_function(&module, &fn_id, args, line, col)?;
                             stack.push(val);
                         }
-                    }
-                    Op::Spawn => {
-                        let val = pop(&mut stack, line, col)?;
-                        let id = self.async_rt.spawn_task(val.clone());
-                        stack.push(Value::Int(id as i64));
-                    }
-                }
-
-                Ok(None)
-            })();
-
-            match result {
-                Ok(Some(ret)) => return Ok(ExecResult::Halt(ret)),
-                Ok(None) => {
-                    if self.yield_reason.is_some() {
-                        return Ok(ExecResult::Yielded { pc, stack });
-                    }
-                }
-                Err(err) => {
-                    if let Some(handler) = handlers.pop() {
-                        stack.truncate(handler.stack_depth);
-                        self.expression_depth = handler.expression_depth;
-                        let formatted = if err.line > 0 {
-                            format!("{} at line {}, column {}", err.message, err.line, err.col)
-                        } else {
-                            err.message
-                        };
-                        let err_val = Value::Str(formatted);
-                        if let Some(loc) = locals.as_mut() {
-                            loc.insert(handler.error_name, err_val);
-                        } else {
-                            globals.insert(handler.error_name, err_val);
+                        PreparedTarget::User { .. } => {
+                            return Err(VmError::new("Invalid prepared module call", line, col));
                         }
-                        pc = handler.target;
-                    } else {
-                        return Err(err);
                     }
+                }
+                Op::Print => {
+                    let val = pop(&mut stack, line, col)?;
+                    self.host.output(&val);
+                }
+                Op::Pop => {
+                    pop(&mut stack, line, col)?;
+                }
+                Op::Jump(target) => {
+                    // Hot back-edge: try Cranelift JIT for tight numeric loops!
+                    #[cfg(feature = "jit")]
+                    if *target < cur_pc && self.limits.enable_jit && stack.is_empty() {
+                        if let Some(new_pc) = self.try_run_jit_loop(
+                            frame_key,
+                            code,
+                            *target,
+                            cur_pc,
+                            globals,
+                            locals,
+                            uses_ticks,
+                            line,
+                            col,
+                        )? {
+                            pc = new_pc;
+                            continue;
+                        }
+                    }
+                    pc = *target;
+                }
+                Op::JumpFalse(target) => {
+                    let val = pop(&mut stack, line, col)?;
+                    match val {
+                        Value::Bool(b) => {
+                            if !b {
+                                pc = *target;
+                            }
+                        }
+                        _ => return Err(VmError::new("Branch condition must be a boolean", line, col)),
+                    }
+                }
+                Op::JumpTrue(target) => {
+                    let val = pop(&mut stack, line, col)?;
+                    match val {
+                        Value::Bool(b) => {
+                            if b {
+                                pc = *target;
+                            }
+                        }
+                        _ => return Err(VmError::new("Branch condition must be a boolean", line, col)),
+                    }
+                }
+                Op::Branch { kind, target } => {
+                    let val = pop(&mut stack, line, col)?;
+                    match val {
+                        Value::Bool(b) => {
+                            let should_jump = match kind {
+                                crate::bytecode::BranchKind::If
+                                | crate::bytecode::BranchKind::While
+                                | crate::bytecode::BranchKind::And => !b,
+                                crate::bytecode::BranchKind::Or => b,
+                            };
+                            if should_jump {
+                                pc = *target;
+                            }
+                        }
+                        _ => return Err(VmError::new(kind.error_message(), line, col)),
+                    }
+                }
+                Op::Halt => return Ok(Value::Null),
+                Op::Return => {
+                    if !is_function {
+                        return Err(VmError::new(
+                            "'return' can only be used inside a function",
+                            line,
+                            col,
+                        ));
+                    }
+                    let val = pop(&mut stack, line, col)?;
+                    return Ok(val);
+                }
+                Op::Throw => {
+                    let val = pop(&mut stack, line, col)?;
+                    let msg = match val {
+                        Value::Str(s) => s,
+                        Value::Int(i) => i.to_string(),
+                        Value::Float(f) => f.to_string(),
+                        Value::Bool(b) => b.to_string(),
+                        _ => {
+                            return Err(VmError::new(
+                                "throw requires a string, number, or boolean",
+                                line,
+                                col,
+                            ))
+                        }
+                    };
+                    return Err(VmError::new(msg, line, col));
+                }
+                Op::Await => {
+                    let val = pop(&mut stack, line, col)?;
+                    if let Value::Int(id) = val {
+                        // Block until the spawned task result is ready.
+                        loop {
+                            if let Some(result) = self.async_rt.task_result(id as u64) {
+                                stack.push(result);
+                                break;
+                            }
+                            std::thread::sleep(Duration::from_millis(5));
+                        }
+                    } else {
+                        stack.push(val);
+                    }
+                }
+                Op::Spawn => {
+                    let val = pop(&mut stack, line, col)?;
+                    let id = self.async_rt.spawn_task(val.clone());
+                    stack.push(Value::Int(id as i64));
                 }
             }
         }
 
-        Ok(ExecResult::Halt(Value::Null))
+        Ok(Value::Null)
     }
 
     #[cfg(feature = "jit")]
@@ -958,7 +820,7 @@ impl<'a> Vm<'a> {
                 col,
             ));
         }
-        let frame_key = crate::vm::hash_str(fn_id);
+        let frame_key = hash_str(fn_id);
 
         // Try Cranelift function-level JIT (supports direct self-recursion like fib(n)).
         #[cfg(feature = "jit")]
@@ -1043,76 +905,17 @@ impl<'a> Vm<'a> {
         let mut locals_opt = Some(frame_locals);
         let fcode = fdef.code.clone();
         self.call_depth += 1;
-
-        // Nested function calls handle yields by blocking (thread::sleep for
-        // sleep, queue wait for receive). This keeps the call stack simple:
-        // only the top-level `run()` loop yields cooperatively.
-        let mut saved_pc: Option<usize> = None;
-        let mut saved_stack: Option<Vec<Value>> = None;
-        loop {
-            match self.exec_frame(
-                program,
-                &fcode,
-                globals,
-                &mut locals_opt,
-                active_functions,
-                true,
-                frame_key,
-                saved_pc,
-                saved_stack,
-            )? {
-                ExecResult::Halt(val) => {
-                    self.call_depth -= 1;
-                    return Ok(val);
-                }
-                ExecResult::Yielded { pc, mut stack } => {
-                    saved_pc = Some(pc);
-                    let _value = self.handle_yield_blocking_cooperative(&mut stack)?;
-                    saved_stack = Some(stack);
-                }
-            }
-        }
-    }
-
-    /// Handle a yield from a nested function call by blocking until the event
-    /// is ready. `stack` is the operand stack; any value produced by the event
-    /// is pushed onto it.
-    fn handle_yield_blocking_cooperative(
-        &mut self,
-        stack: &mut Vec<Value>,
-    ) -> Result<(), VmError> {
-        match self.yield_reason.take() {
-            Some(YieldReason::Sleep(_deadline)) => {
-                while !self.async_rt.sleep_ready() {
-                    let remaining = self
-                        .async_rt
-                        .sleep_remaining()
-                        .unwrap_or(Duration::from_secs(30));
-                    let tick = remaining.min(Duration::from_millis(5));
-                    std::thread::sleep(tick);
-                }
-            }
-            Some(YieldReason::Receive(queue)) => {
-                loop {
-                    if let Some(value) = self.async_rt.complete_receive(&queue) {
-                        stack.push(value);
-                        break;
-                    }
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-            }
-            Some(YieldReason::Task(id)) => {
-                loop {
-                    if let Some(result) = self.async_rt.task_result(id) {
-                        stack.push(result);
-                        break;
-                    }
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-            }
-            None => {}
-        }
-        Ok(())
+        let res = self.exec_frame(
+            program,
+            &fcode,
+            globals,
+            &mut locals_opt,
+            active_functions,
+            true,
+            frame_key,
+        );
+        self.call_depth -= 1;
+        res
     }
 
     fn call_module_function(
@@ -1148,7 +951,7 @@ impl<'a> Vm<'a> {
         args: &[Value],
         line: u32,
         col: u32,
-    ) -> Result<AsyncBuiltinOut, VmError> {
+    ) -> Result<Value, VmError> {
         match name {
             "sleep" => {
                 if args.len() != 1 {
@@ -1168,14 +971,8 @@ impl<'a> Vm<'a> {
                 if seconds < 0.0 {
                     return Err(VmError::new("'sleep' requires a non-negative number", line, col));
                 }
-                let already_past = self.async_rt.schedule_sleep(seconds);
-                if already_past {
-                    return Ok(AsyncBuiltinOut::Value(Value::Null));
-                }
-                self.yield_reason = Some(YieldReason::Sleep(
-                    self.async_rt.sleep_deadline.unwrap(),
-                ));
-                Ok(AsyncBuiltinOut::Yielded)
+                std::thread::sleep(Duration::from_secs_f64(seconds));
+                Ok(Value::Null)
             }
             "emit" => {
                 if args.len() != 2 {
@@ -1190,7 +987,7 @@ impl<'a> Vm<'a> {
                     _ => return Err(VmError::new("'emit' requires a string event name", line, col)),
                 };
                 self.async_rt.emit(event_name, args[1].clone());
-                Ok(AsyncBuiltinOut::Value(Value::Null))
+                Ok(Value::Null)
             }
             "receive" => {
                 if args.len() != 1 {
@@ -1204,12 +1001,17 @@ impl<'a> Vm<'a> {
                     Value::Str(s) => s.clone(),
                     _ => return Err(VmError::new("'receive' requires a string event name", line, col)),
                 };
-                match self.async_rt.begin_receive(event_name.clone()) {
-                    Ok(value) => Ok(AsyncBuiltinOut::Value(value)),
-                    Err(_) => {
-                        self.yield_reason = Some(YieldReason::Receive(event_name));
-                        Ok(AsyncBuiltinOut::Yielded)
+                // Block until a message is available on the queue.
+                loop {
+                    if let Some(value) = self
+                        .async_rt
+                        .queues
+                        .get_mut(&event_name)
+                        .and_then(|q| q.pop_front())
+                    {
+                        return Ok(value);
                     }
+                    std::thread::sleep(Duration::from_millis(5));
                 }
             }
             _ => Err(VmError::new(
